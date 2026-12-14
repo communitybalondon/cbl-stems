@@ -159,7 +159,7 @@ export default function SeparateDialog({ songs, info, jobs, onClose }: Props) {
 export function JobProgress({ job, showTitle = true }: { job: Job; showTitle?: boolean }) {
   const pct = Math.round(job.progress * 100);
   const running = job.state === "running";
-  const what = job.kind === "analyse" ? "Analysing" : job.kind === "lyrics" ? "Finding lyrics" : "Separating";
+  const what = { analyse: "Analysing", lyrics: "Finding lyrics", notes: "Finding notes", separate: "Separating" }[job.kind];
   let status = job.message;
   if (job.state === "queued") status = job.kind === "separate" ? "Waiting for the job before it" : `${what}: queued`;
   if (running && job.progress > 0) {
@@ -168,7 +168,7 @@ export function JobProgress({ job, showTitle = true }: { job: Job; showTitle?: b
       (job.eta_seconds != null && job.kind === "separate" ? ` · about ${formatDuration(job.eta_seconds)} left` : "");
   }
   if (job.state === "done")
-    status = `${{ analyse: "Analysed", lyrics: "Lyrics found", separate: "Separated" }[job.kind]} in ${formatDuration(job.elapsed_seconds)}`;
+    status = `${{ analyse: "Analysed", lyrics: "Lyrics found", notes: "Notes found", separate: "Separated" }[job.kind]} in ${formatDuration(job.elapsed_seconds)}`;
   return (
     <div className={`job job-${job.state}`}>
       <div className="job-line">

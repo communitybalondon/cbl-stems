@@ -31,14 +31,13 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 - **Beat/downbeat:** Beat This! (CPJKU, MIT), copied in without its torchaudio dependency; its peaks are cleaned up into a steady grid (see beats.py).
 - **Key:** chroma + key-profile method (librosa) on the stems without drums. Check against Essentia's key extractor (AGPL, acceptable for private use; optional, `--compare-key`) and keep whichever is more accurate on the test songs.
 - **Note transcription:**
-  - Piano stem: a dedicated piano transcription model (e.g. ByteDance high-resolution piano transcription).
-  - Guitar / other: Spotify Basic Pitch (polyphonic, instrument-agnostic).
-  - Bass and vocals: a monophonic pitch tracker (e.g. torchcrepe / RMVPE) converted to notes, because these are usually one note at a time and monophonic tracking is more accurate.
+  - **Built (M4): Spotify Basic Pitch for every pitched stem** (ONNX model copied in, runs on onnxruntime), with per-stem settings: bass and vocals cleaned to one note at a time (vocals also joined into sung notes); piano/guitar/other polyphonic.
+  - Possible upgrades: the ByteDance piano model for the piano stem (weights on Zenodo; untested), a monophonic pitch tracker for vocals (torchcrepe needs torchaudio, avoided).
   - Run transcription on the *separated* stem, not the full mix.
 - **UI:** Vite + React + TypeScript (same as CBL Loops). HTML Canvas for waveforms and the piano roll. Web Audio API for playback.
 - **Time-stretch for practice speed:** Signalsmith Stretch (MIT, npm `signalsmith-stretch`, runs in an AudioWorklet). One node with 2 channels per stem. The same library can do pitch-shift later for key change.
 
-## Code map (M3)
+## Code map (M4)
 ```
 src/cbl_stems/
   cli.py          command line: app, info, models, download, separate, analyse, add-model, set-default
@@ -53,7 +52,9 @@ src/cbl_stems/
   music.py        note/key/chord names and transposition (same rules as ui/src/music.ts)
   lyrics.py       lyrics with word times: faster-whisper on the vocals stem (run in a child process),
                   and lining up pasted lyrics with the sung words
-  cifra.py        cifra.json (chords placed on words) + plain text + A4 PDF (reportlab)
+  cifra.py        cifra.json (chords placed on syllables) + plain text + A4 PDF (reportlab)
+  notes.py        notes per stem (Basic Pitch) with per-stem clean-up; MIDI export (mido)
+  basic_pitch/    Basic Pitch's ONNX model + note code, copied (Apache 2.0; package needs old TensorFlow)
   web/            the BUILT browser app (committed, so users don't need Node)
   separate.py     chunked inference (demix) + a full file-in/stems-out job + run.json report
   msst_bridge.py  builds a model from vendor/msst; safe weight loading
@@ -69,7 +70,7 @@ ui/                    browser app source (Vite + React + TS); `npm run build` w
   src/player.ts        Web Audio playback: buffer sources at 100%, one 12-channel Signalsmith Stretch node
                        otherwise; A-B loop; click scheduler (in a Worker tick) on the beat grid
   src/Library.tsx, SeparateDialog.tsx, SongView.tsx, Ruler.tsx (bars + chords), Waveform.tsx, ExportDialog.tsx,
-  CifraPanel.tsx (cifra view/editor), music.ts (transposition)
+  CifraPanel.tsx (cifra view/editor), PianoRoll.tsx (canvas piano roll), music.ts (transposition)
 ```
 
 ### How the app fits together
@@ -149,12 +150,12 @@ Choose the compute device, the library folder, the models folder, and the defaul
 - **M1, player:** library, import, separation job with progress, song view with stem lanes, mixer, transport, and stem/mix export. *(Built 14 Dec 2026; see NOTES.md for the Mac checklist.)*
 - **M2, analysis + practice:** beat grid/downbeats, BPM, key, bar/beat ruler, snap-to-beat A–B loop, and speed change without pitch change. Chord detection (v1) was pulled in from "Future" at the owner's request. *(Built 14 Dec 2026; see NOTES.md.)*
 - **M3, key change + cifra** (added by the owner, 14 Dec 2026): transpose in the player and in exports; lyrics from the vocals stem (Whisper) or pasted, chords placed above the words, editable, capo, PDF + text. *(Built 14 Dec 2026; see NOTES.md.)*
-- **M4, piano roll:** per-stem transcription, the scrolling piano roll synced to playback, scale highlighting, and MIDI export.
+- **M4, piano roll:** per-stem transcription, the scrolling piano roll synced to playback, scale highlighting, and MIDI export. *(Built 14 Dec 2026; see NOTES.md.)*
 - **M5, model manager:** registry UI, download/verify/add/delete, per-job model choice, keeping runs from several models for A/B comparison, and HTDemucs support (needs the `demucs` package).
 - **M6, packaging for the team:** a one-click Mac app and Windows installer (the engine runs in the background and the UI opens in the browser), plus first-run model download.
 
 ### Future (not planned yet)
-- **Better chords:** a trained chord model if v1 isn't good enough (owner: chords a bit early in places, some wrong).
+- **Better chords:** a trained chord model, since v1 isn't good enough (owner, after M3: "still not happy with the chords, come back to it later"). The notes from M4 (bass line, piano) could also feed the chord finder.
 - **Chained models:** split drums into kick/snare/toms/cymbals, and vocals into lead and backing.
 - **In-browser "team edition":** a page hosted on the church site that runs ONNX-converted models with WebGPU, so there is nothing to install. The trade-off is that each new model needs converting before it works.
 

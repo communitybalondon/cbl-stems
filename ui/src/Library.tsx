@@ -145,7 +145,7 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
               const run = s.runs.find((r) => r.name === s.run);
               let status: ReactNode = <span className="muted">Not separated yet</span>;
               if (run) status = <span>{run.stems.length} stems{run.excerpt ? " (excerpt)" : ""}</span>;
-              const verb = job?.kind === "analyse" ? "Analysing" : job?.kind === "lyrics" ? "Finding lyrics" : "Separating";
+              const verb = job ? { analyse: "Analysing", lyrics: "Finding lyrics", notes: "Finding notes", separate: "Separating" }[job.kind] : "";
               if (job?.state === "queued") status = <span className="accent">{job.kind === "separate" ? "Queued" : `${verb}: queued`}</span>;
               if (job?.state === "running")
                 status = (

@@ -1,6 +1,26 @@
 # NOTES
 
-## Where we are: M3 (key change + cifra) built, waiting on the owner's Mac test
+## Where we are: M4 (piano roll) built, waiting on the owner's Mac test
+
+M3 tested on the Mac: key change, cifra, PDF work; the owner isn't happy with the chord detection yet ("come back to it later"): see Future in CLAUDE.md.
+
+### M4 done (14 Dec 2026)
+- **Notes** (`notes.py`): Spotify's **Basic Pitch** for every pitched stem. Its 2 MB ONNX model and the note-building code are copied into `src/cbl_stems/basic_pitch/` (Apache 2.0) and run on onnxruntime: the `basic-pitch` package needs TensorFlow < 2.15, which has no Python 3.13 build. No download needed.
+- Per-stem settings (`notes.SETTINGS`): bass and vocals limited to their range and cleaned to one note at a time (louder note wins); vocals also joined into sung notes (vibrato/wobble blips folded in). Piano/guitar/other keep chords.
+- Checked on Cantai (C major): bass notes on the detected chord root or slash-bass note 98% of the time (chord tones 99%), out-of-key bass 0.3%; the vocal line reads as the tune (C4 down the scale to C3). 6–9 s per stem on Claude's 2-core workspace.
+- The dedicated ByteDance piano model (in the original plan) is **not** used: its weights are on Zenodo, which Claude's workspace can't reach to test. Possible later upgrade if Basic Pitch's piano isn't good enough.
+- `notes/<stem>.json` = `{"notes": [[start, end, midi, velocity], ...]}`; **MIDI** per stem (`mido`), at the detected BPM, transposed if the key is changed, with a fitting GM instrument.
+- Job kind `notes` (Find notes / Again in the panel); `cbl-stems notes SONG [stems]` on the command line.
+- **Piano roll panel** (between the lanes and the cifra): same time axis, zoom and scroll as the lanes (pinch/Cmd+scroll and sideways scroll work over it too), bar/beat lines, playhead; keyboard on the left; rows in the key's scale tinted (tonic stronger); click a stem to show it, Shift-click to overlay a second one (outlined); notes sounding now light up white and their keys in the stem colour; click a note for its name, stem, time, bar/beat and length (and jump there); +/− for taller/shorter rows; follows the key change.
+- New dependencies: onnxruntime (already came with faster-whisper), mido. **uv.lock updates on the first run.**
+
+### Owner's checklist for M4 (on the Mac)
+1. Ctrl+C, `uv run cbl-stems app`; commit uv.lock afterwards.
+2. Open a song, **Find notes** (all stems; time it).
+3. Bass and vocals: do the lines look right while playing? Try a song you know the bass line of.
+4. Piano/guitar: useful, or too cluttered? (If piano is poor, we can try the dedicated piano model.)
+5. MIDI: drag one into a DAW; check it plays the line and lines up with the song.
+
 
 M2 was tested on the Mac and works (owner: chords useful but some a bit early / a few wrong: leave for now; slow-down, click, zoom, 6/8 good).
 Milestones renumbered: M3 = key change + cifra (owner's request), M4 = piano roll, M5 = model manager, M6 = packaging.
@@ -72,8 +92,8 @@ Milestones renumbered: M3 = key change + cifra (owner's request), M4 = piano rol
 4. Chords: how close are they? Note the wrong ones (a chord sheet for comparison helps).
 5. Key check: a few songs with known keys, `uv run --with essentia cbl-stems analyse "song" --compare-key`, so we keep the most accurate method.
 
-### Next: M4 (piano roll)
-Per-stem note transcription, the scrolling piano roll synced to playback, scale highlighting, MIDI export. Plan it with the owner first.
+### Next: M5 (model manager)
+Registry UI, download/verify/add/delete models, per-job model choice, runs from several models side by side, HTDemucs. Plan it with the owner first.
 
 ---
 

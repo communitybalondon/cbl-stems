@@ -235,3 +235,20 @@ button.accent-btn { background: var(--accent); border-color: var(--accent); colo
 .cifra-body.editing .cifra-inst { cursor: pointer; }
 .modal.wide { width: min(760px, 94vw); }
 textarea { width: 100%; font: inherit; font-size: 14px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; resize: vertical; }
+
+/* --- piano roll --- */
+.piano-roll { margin-top: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 0 0; overflow: hidden; }
+.pr-head { display: grid; align-items: center; padding: 0 12px 8px 0; }
+.pr-title { display: flex; align-items: center; gap: 4px; padding-left: 16px; }
+.pr-title h2 { margin: 0 8px 0 0; }
+.pr-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.stem-chip { padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); border-left: 4px solid var(--c); font-size: 12.5px; text-transform: capitalize; background: var(--panel-2); }
+.stem-chip.on { background: color-mix(in srgb, var(--c) 30%, var(--panel-2)); border-color: var(--c); }
+.pr-info { font-size: 12.5px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.pr-empty { padding: 0 16px 14px; }
+.pr-scroll { max-height: 460px; overflow-y: auto; border-top: 1px solid var(--line); }
+.pr-body { display: grid; position: relative; }
+.pr-side { display: flex; justify-content: flex-end; border-right: 1px solid var(--line); }
+.pr-roll { position: relative; cursor: pointer; }
+.pr-roll canvas { position: absolute; left: 0; top: 0; }
+.piano-roll > .job, .piano-roll > .error-text { padding: 0 16px; }

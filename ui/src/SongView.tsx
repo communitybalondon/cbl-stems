@@ -26,6 +26,7 @@ import {
 } from "./api";
 import CifraPanel from "./CifraPanel";
 import ExportDialog from "./ExportDialog";
+import PianoRoll from "./PianoRoll";
 import { Player, computePeaks, dbToGain, type Loop } from "./player";
 import { ChordStrip, Ruler } from "./Ruler";
 import SeparateDialog, { JobProgress } from "./SeparateDialog";
@@ -417,15 +418,11 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
     [duration],
   );
 
-  // Trackpad / mouse wheel over the lanes: pinch or Cmd/Ctrl+scroll zooms around the mouse,
-  // sideways scroll (or Shift+scroll) moves along the song. Plain scrolling scrolls the page.
-  useEffect(() => {
-    const el = lanesRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      const r = el.getBoundingClientRect();
-      const x = e.clientX - r.left - CONTROLS_WIDTH;
-      const w = r.width - CONTROLS_WIDTH;
+  // Trackpad / mouse wheel over the lanes (and the piano roll): pinch or Cmd/Ctrl+scroll zooms
+  // around the mouse, sideways scroll (or Shift+scroll) moves along the song. Plain scrolling scrolls the page.
+  // x / w: the mouse position and the width of the time area, in px.
+  const onTimeWheel = useCallback(
+    (e: WheelEvent, x: number, w: number) => {
       if (x < 0 || !duration) return;
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
@@ -446,10 +443,19 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
         });
         setFollow(false);
       }
+    },
+    [duration],
+  );
+  useEffect(() => {
+    const el = lanesRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const r = el.getBoundingClientRect();
+      onTimeWheel(e, e.clientX - r.left - CONTROLS_WIDTH, r.width - CONTROLS_WIDTH);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [duration]);
+  }, [onTimeWheel]);
 
   // While playing, turn the page when the playhead reaches the edge of the view.
   useEffect(() => {
@@ -815,6 +821,21 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
           />
         </div>
       )}
+
+      <PianoRoll
+        slug={slug}
+        jobs={jobs}
+        stems={run.stems}
+        view={view}
+        duration={duration}
+        position={position}
+        grid={grid}
+        keyName={analysis ? transposeKey(analysis.key.name, practice.transpose) : null}
+        transpose={practice.transpose}
+        controlsWidth={CONTROLS_WIDTH}
+        onSeek={seek}
+        onTimeWheel={onTimeWheel}
+      />
 
       {analysis && (
         <CifraPanel

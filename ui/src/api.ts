@@ -116,7 +116,7 @@ export type Job = {
   slug: string;
   title: string;
   model_id: string | null;
-  kind: "separate" | "analyse" | "lyrics";
+  kind: "separate" | "analyse" | "lyrics" | "notes";
   device: string;
   stems: string[] | null;
   state: "queued" | "running" | "done" | "failed" | "cancelled";

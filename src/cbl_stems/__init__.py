@@ -6,4 +6,4 @@ import os
 # of failing. Must be set before torch is imported anywhere.
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
