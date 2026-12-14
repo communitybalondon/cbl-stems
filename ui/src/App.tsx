@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, type EngineInfo } from "./api";
 import Library from "./Library";
+import Models from "./Models";
 import SongView from "./SongView";
 import { useJobs } from "./useJobs";
 
-// Two screens, chosen by the address: #/ is the library, #/song/<slug> is a song.
+// Three screens, chosen by the address: #/ is the library, #/song/<slug> is a song, #/models the models.
 function useRoute(): string {
   const [hash, setHash] = useState(window.location.hash);
   useEffect(() => {
@@ -21,9 +22,10 @@ export default function App() {
   const [info, setInfo] = useState<EngineInfo | null>(null);
   const [infoError, setInfoError] = useState("");
 
-  useEffect(() => {
+  const loadInfo = useCallback(() => {
     api.info().then(setInfo).catch((e) => setInfoError(String(e.message ?? e)));
   }, []);
+  useEffect(loadInfo, [loadInfo]);
 
   const songSlug = route.startsWith("#/song/") ? decodeURIComponent(route.slice("#/song/".length)) : null;
 
@@ -43,6 +45,8 @@ export default function App() {
       )}
       {songSlug ? (
         <SongView key={songSlug} slug={songSlug} info={info} jobs={jobs} />
+      ) : route === "#/models" ? (
+        <Models info={info} jobs={jobs} onInfoChanged={loadInfo} />
       ) : (
         <Library info={info} jobs={jobs} />
       )}

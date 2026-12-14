@@ -10,10 +10,10 @@ type Props = {
 
 // Pick a model, device and stems, start the job, then follow its progress here.
 export default function SeparateDialog({ songs, info, jobs, onClose }: Props) {
-  const installed = info?.models.filter((m) => m.installed) ?? [];
-  const firstChoice = installed.find((m) => m.id === info?.default_model) ?? installed[0];
+  const usable = info?.models.filter((m) => m.installed || m.can_download) ?? [];
+  const firstChoice = usable.find((m) => m.id === info?.default_model) ?? usable.find((m) => m.installed) ?? usable[0];
   const [modelId, setModelId] = useState(firstChoice?.id ?? "");
-  const [device, setDevice] = useState("auto");
+  const [device, setDevice] = useState(info?.device_setting ?? "auto");
   const model = info?.models.find((m) => m.id === modelId);
   const [unticked, setUnticked] = useState<Set<string>>(new Set());
   const [jobIds, setJobIds] = useState<number[] | null>(null);
@@ -25,7 +25,9 @@ export default function SeparateDialog({ songs, info, jobs, onClose }: Props) {
     const mine = jobs.filter((j) => jobIds.includes(j.id));
     const first = Math.min(...jobIds);
     const followUps = jobs.filter(
-      (j) => j.kind === "analyse" && j.id > first && songs.some((s) => s.slug === j.slug),
+      (j) =>
+        (j.kind === "analyse" && j.id > first && songs.some((s) => s.slug === j.slug)) ||
+        (j.kind === "download" && j.model_id === modelId && j.id >= first - 1),
     );
     return [...mine, ...followUps];
   }, [jobs, jobIds, songs]);
@@ -68,28 +70,31 @@ export default function SeparateDialog({ songs, info, jobs, onClose }: Props) {
         {jobIds === null ? (
           <>
             {!info && <p className="muted">Reading the engine…</p>}
-            {info && installed.length === 0 && (
+            {info && usable.length === 0 && (
               <p className="warning">
-                No model is downloaded yet. In Terminal, in the cbl-stems folder, run{" "}
-                <code>uv run cbl-stems download</code>, then reopen this.
+                No model is available. Add one on the <a href="#/models">Models</a> screen.
               </p>
             )}
-            {info && installed.length > 0 && (
+            {info && usable.length > 0 && (
               <>
                 <label className="field">
                   <span>Model</span>
                   <select value={modelId} onChange={(e) => setModelId(e.target.value)}>
                     {info.models.map((m) => (
-                      <option key={m.id} value={m.id} disabled={!m.installed}>
+                      <option key={m.id} value={m.id} disabled={!m.installed && !m.can_download}>
                         {m.name}
-                        {m.installed ? "" : " (not downloaded)"}
+                        {m.installed ? "" : m.can_download ? ` (downloads first${m.size_mb ? `, ~${m.size_mb} MB` : ""})` : " (not downloaded)"}
                       </option>
                     ))}
                   </select>
                 </label>
-                {info.models.some((m) => !m.installed) && (
+                {model && !model.installed && (
                   <p className="hint">
-                    To use a model that isn't downloaded: <code>uv run cbl-stems download &lt;model-id&gt;</code>
+                    This model downloads first; the separation starts as soon as it's done. Models are managed on the{" "}
+                    <a href="#/models" onClick={onClose}>
+                      Models
+                    </a>{" "}
+                    screen.
                   </p>
                 )}
                 <label className="field">
@@ -159,16 +164,28 @@ export default function SeparateDialog({ songs, info, jobs, onClose }: Props) {
 export function JobProgress({ job, showTitle = true }: { job: Job; showTitle?: boolean }) {
   const pct = Math.round(job.progress * 100);
   const running = job.state === "running";
-  const what = { analyse: "Analysing", lyrics: "Finding lyrics", notes: "Finding notes", separate: "Separating" }[job.kind];
+  const what = {
+    analyse: "Analysing", lyrics: "Finding lyrics", notes: "Finding notes", separate: "Separating",
+    download: "Downloading", add_model: "Adding",
+  }[job.kind];
+  const timed = job.kind === "separate" || job.kind === "download"; // long enough for a time-left estimate
   let status = job.message;
-  if (job.state === "queued") status = job.kind === "separate" ? "Waiting for the job before it" : `${what}: queued`;
+  if (job.state === "queued")
+    status = job.message.startsWith("Waiting for the model")
+      ? job.message
+      : job.kind === "separate"
+        ? "Waiting for the job before it"
+        : `${what}: queued`;
   if (running && job.progress > 0) {
     status =
-      `${job.kind === "separate" ? what : job.message} ${pct}%` +
-      (job.eta_seconds != null && job.kind === "separate" ? ` · about ${formatDuration(job.eta_seconds)} left` : "");
+      `${job.kind === "separate" ? what : job.message} · ${pct}%` +
+      (job.eta_seconds != null && timed ? ` · about ${formatDuration(job.eta_seconds)} left` : "");
   }
   if (job.state === "done")
-    status = `${{ analyse: "Analysed", lyrics: "Lyrics found", notes: "Notes found", separate: "Separated" }[job.kind]} in ${formatDuration(job.elapsed_seconds)}`;
+    status = `${{
+      analyse: "Analysed", lyrics: "Lyrics found", notes: "Notes found", separate: "Separated",
+      download: "Downloaded", add_model: "Added",
+    }[job.kind]} in ${formatDuration(job.elapsed_seconds)}`;
   return (
     <div className={`job job-${job.state}`}>
       <div className="job-line">

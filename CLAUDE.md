@@ -37,7 +37,7 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 - **UI:** Vite + React + TypeScript (same as CBL Loops). HTML Canvas for waveforms and the piano roll. Web Audio API for playback.
 - **Time-stretch for practice speed:** Signalsmith Stretch (MIT, npm `signalsmith-stretch`, runs in an AudioWorklet). One node with 2 channels per stem. The same library can do pitch-shift later for key change.
 
-## Code map (M4)
+## Code map (M5)
 ```
 src/cbl_stems/
   cli.py          command line: app, info, models, download, separate, analyse, add-model, set-default
@@ -59,6 +59,9 @@ src/cbl_stems/
   separate.py     chunked inference (demix) + a full file-in/stems-out job + run.json report
   msst_bridge.py  builds a model from vendor/msst; safe weight loading
   registry.py     reads models/registry.yaml + the user's registry.local.yaml
+  model_manager.py  the Models screen: status, check, delete, add a model (files or links, test-loaded)
+  settings.py     data/settings.json (the device for new separations)
+  openunmix_filtering/  Open-Unmix's Wiener filter, copied (MIT): HTDemucs needs it, the package needs torchaudio
   downloads.py    downloads with mirrors, resume and sha256 checks
   audio_io.py     reads any audio (soundfile, ffmpeg fallback), writes 24-bit FLAC
   devices.py      cuda -> mps -> cpu
@@ -70,7 +73,8 @@ ui/                    browser app source (Vite + React + TS); `npm run build` w
   src/player.ts        Web Audio playback: buffer sources at 100%, one 12-channel Signalsmith Stretch node
                        otherwise; A-B loop; click scheduler (in a Worker tick) on the beat grid
   src/Library.tsx, SeparateDialog.tsx, SongView.tsx, Ruler.tsx (bars + chords), Waveform.tsx, ExportDialog.tsx,
-  CifraPanel.tsx (cifra view/editor), PianoRoll.tsx (canvas piano roll), music.ts (transposition)
+  CifraPanel.tsx (cifra view/editor), PianoRoll.tsx (canvas piano roll), Models.tsx (Models screen + Add a model),
+  music.ts (transposition)
 ```
 
 ### How the app fits together
@@ -94,7 +98,7 @@ models:
     name: "BS-RoFormer SW (6 stems)"
     architecture: bs_roformer          # an MSST model_type
     stems: [bass, drums, other, vocals, guitar, piano]   # display only; the real list comes from the .yaml
-    checkpoint: { file: BS-Rofo-SW-Fixed.ckpt, urls: [primary, mirror], sha256: "" }
+    checkpoint: { file: BS-Rofo-SW-Fixed.ckpt, urls: [primary, mirror], sha256: "" }   # sha256_prefix: for Meta's files
     config:     { file: BS-Rofo-SW-Fixed.yaml, urls: [...], sha256: "" }
     license: "..."
     trusted_pickle: false              # true only for official files that can't load in safe mode
@@ -102,7 +106,8 @@ models:
 - Model files live in `data/models/<id>/` (the `data/` folder is ignored by git).
 - **If sha256 is blank,** the hash is recorded on first download (`checksums.json`) and checked every time after that.
 - **Weights load in PyTorch's safe mode** (`weights_only=True`), so a checkpoint can't run hidden code. `trusted_pickle` is the explicit opt-out.
-- **Model manager screen (M5):** list the models, download (with sha256 check), add a local model (pick `.ckpt` + `.yaml`, choose architecture), set the default, and delete.
+- **Model manager screen (M5, built):** list the models, download (with sha256 check, resume, mirrors), check files, add a model (drop `.ckpt` + `.yaml` or paste links; the type is guessed and the model test-loaded), set the default, and delete. Any model type vendor/msst can build can be added with no code change; the list of types is read from vendor/msst, so `git -C vendor/msst pull` brings new ones.
+- Downloads and "add model" jobs run on their own thread; a separation whose model isn't downloaded queues the download and waits for it.
 - Each separation job writes `run.json` (model, device, versions, timings, residual check), so results can be compared later.
 - **Keep a local backup copy of every checkpoint you use.** The original upload of BS-RoFormer SW has already moved once when the author's account was deleted.
 
@@ -151,7 +156,7 @@ Choose the compute device, the library folder, the models folder, and the defaul
 - **M2, analysis + practice:** beat grid/downbeats, BPM, key, bar/beat ruler, snap-to-beat A–B loop, and speed change without pitch change. Chord detection (v1) was pulled in from "Future" at the owner's request. *(Built 14 Dec 2026; see NOTES.md.)*
 - **M3, key change + cifra** (added by the owner, 14 Dec 2026): transpose in the player and in exports; lyrics from the vocals stem (Whisper) or pasted, chords placed above the words, editable, capo, PDF + text. *(Built 14 Dec 2026; see NOTES.md.)*
 - **M4, piano roll:** per-stem transcription, the scrolling piano roll synced to playback, scale highlighting, and MIDI export. *(Built 14 Dec 2026; see NOTES.md.)*
-- **M5, model manager:** registry UI, download/verify/add/delete, per-job model choice, keeping runs from several models for A/B comparison, and HTDemucs support (needs the `demucs` package).
+- **M5, model manager:** registry UI, download/verify/add/delete, per-job model choice, keeping runs from several models for A/B comparison, and HTDemucs support (needs the `demucs` package). *(Built 14 Dec 2026; see NOTES.md.)*
 - **M6, packaging for the team:** a one-click Mac app and Windows installer (the engine runs in the background and the UI opens in the browser), plus first-run model download.
 
 ### Future (not planned yet)

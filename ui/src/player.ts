@@ -91,6 +91,11 @@ export class Player {
     throw new Error(`Couldn't load ${stem}: ${lastError}`);
   }
 
+  /** Use audio that's already decoded (e.g. switching back to a separation played a moment ago). */
+  addDecoded(stem: string, buffer: AudioBuffer) {
+    this.add(stem, buffer);
+  }
+
   private add(stem: string, buffer: AudioBuffer) {
     const gain = this.ctx.createGain();
     const pan = this.ctx.createStereoPanner();

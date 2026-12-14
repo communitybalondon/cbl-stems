@@ -58,7 +58,7 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
 
   const running = jobs.filter((j) => j.state === "running" || j.state === "queued");
   const recentFailures = jobs.filter((j) => j.state === "failed").slice(-3);
-  const autoDevice = info?.devices.find((d) => d.id === info.auto_device);
+  const autoDevice = info?.devices.find((d) => d.id === (info.device_setting && info.device_setting !== "auto" ? info.device_setting : info.auto_device));
 
   return (
     <div
@@ -82,6 +82,9 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
         </h1>
         <div className="spacer" />
         {autoDevice && <span className="chip">{autoDevice.name}</span>}
+        <a className="button small" href="#/models" title="Download, add and choose separation models">
+          Models
+        </a>
         {info && <span className="muted small-text">v{info.version}</span>}
       </header>
 
@@ -118,7 +121,7 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
 
       {(running.length > 0 || recentFailures.length > 0) && (
         <section className="jobs">
-          <h2>Separation</h2>
+          <h2>Jobs</h2>
           {[...running, ...recentFailures].map((j) => (
             <JobProgress key={j.id} job={j} />
           ))}
@@ -145,8 +148,8 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
               const run = s.runs.find((r) => r.name === s.run);
               let status: ReactNode = <span className="muted">Not separated yet</span>;
               if (run) status = <span>{run.stems.length} stems{run.excerpt ? " (excerpt)" : ""}</span>;
-              const verb = job ? { analyse: "Analysing", lyrics: "Finding lyrics", notes: "Finding notes", separate: "Separating" }[job.kind] : "";
-              if (job?.state === "queued") status = <span className="accent">{job.kind === "separate" ? "Queued" : `${verb}: queued`}</span>;
+              const verb = job ? { analyse: "Analysing", lyrics: "Finding lyrics", notes: "Finding notes", separate: "Separating", download: "Downloading", add_model: "Adding" }[job.kind] : "";
+              if (job?.state === "queued") status = <span className="accent">{job.kind === "separate" ? (job.message.startsWith("Waiting for the model") ? "Waiting for the model to download" : "Queued") : `${verb}: queued`}</span>;
               if (job?.state === "running")
                 status = (
                   <span className="accent">

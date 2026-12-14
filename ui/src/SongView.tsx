@@ -6,6 +6,7 @@ import {
   useState,
   type CSSProperties,
   type Dispatch,
+  type MutableRefObject,
   type SetStateAction,
 } from "react";
 import {
@@ -40,6 +41,25 @@ const ZOOM_STEP = 2;
 
 type Props = { slug: string; info: EngineInfo | null; jobs: Job[] };
 
+/** Where you were, carried over when switching separation (A/B): times are song times. */
+type Handoff = { songTime: number; playing: boolean; view: View | null };
+
+// Decoded stems (and their waveform peaks) of the last two separations played, so that
+// A/B switching between two models is instant after the first time.
+const KEEP_RUNS = 2;
+const decoded = new Map<string, { buffer: AudioBuffer; peaks: Float32Array }>();
+const decodedRuns: string[] = [];
+function remember(runKey: string, stem: string, buffer: AudioBuffer, peaks: Float32Array) {
+  const i = decodedRuns.indexOf(runKey);
+  if (i >= 0) decodedRuns.splice(i, 1);
+  decodedRuns.push(runKey);
+  while (decodedRuns.length > KEEP_RUNS) {
+    const old = decodedRuns.shift()!;
+    for (const k of [...decoded.keys()]) if (k.startsWith(old + "|")) decoded.delete(k);
+  }
+  decoded.set(`${runKey}|${stem}`, { buffer, peaks });
+}
+
 export default function SongView({ slug, info, jobs }: Props) {
   const [song, setSong] = useState<Song | null>(null);
   const [error, setError] = useState("");
@@ -48,6 +68,9 @@ export default function SongView({ slug, info, jobs }: Props) {
   const [practice, setPractice] = useState<PracticeSettings>(defaultPractice());
   const [separateOpen, setSeparateOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [prevRun, setPrevRun] = useState<string | null>(null); // for A/B
+  const live = useRef<Handoff | null>(null); // kept up to date by the player
+  const handoff = useRef<Handoff | null>(null); // read by the next player after a switch
 
   const reload = useCallback(
     (keepSettings = false) => {
@@ -90,9 +113,30 @@ export default function SongView({ slug, info, jobs }: Props) {
   }, [mixer, practice, slug, song]);
 
   function chooseRun(name: string) {
+    if (name === runName) return;
+    handoff.current = live.current ? { ...live.current } : null; // carry on from the same spot
+    setPrevRun(runName);
     setRunName(name);
     void api.saveProject(slug, { run: name });
   }
+
+  // A/B: the separation played before this one (or any other one).
+  const otherRun =
+    song && song.runs.length > 1
+      ? (song.runs.find((r) => r.name === prevRun && r.name !== runName) ?? song.runs.find((r) => r.name !== runName) ?? null)
+      : null;
+  const flip = useRef<() => void>(() => {});
+  flip.current = () => otherRun && chooseRun(otherRun.name);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key.toLowerCase() === "x") flip.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   if (error)
     return (
@@ -118,6 +162,15 @@ export default function SongView({ slug, info, jobs }: Props) {
             ))}
           </select>
         )}
+        {otherRun && (
+          <button
+            className="ab"
+            onClick={() => chooseRun(otherRun.name)}
+            title={`A/B: switch to ${runLabel(otherRun)} at the same spot (key X). Faders, mutes and solos carry over.`}
+          >
+            A/B
+          </button>
+        )}
         <button disabled={!!job} onClick={() => setSeparateOpen(true)}>
           {song.runs.length ? "Separate again…" : "Separate…"}
         </button>
@@ -128,6 +181,7 @@ export default function SongView({ slug, info, jobs }: Props) {
         )}
       </header>
 
+      {run && <div className="run-info muted small-text">{runInfo(run)}</div>}
       {job && <JobProgress job={job} showTitle={false} />}
 
       {run ? (
@@ -144,6 +198,8 @@ export default function SongView({ slug, info, jobs }: Props) {
           setPractice={setPractice}
           onExport={() => setExportOpen(true)}
           jobs={jobs}
+          live={live}
+          handoff={handoff}
         />
       ) : (
         !job && (
@@ -183,6 +239,16 @@ function BackLink() {
   );
 }
 
+function runInfo(r: Run): string {
+  const parts = [r.model_name];
+  if (r.device_name) parts.push(`on ${r.device_name}`);
+  if (r.separate_seconds != null) parts.push(`took ${formatDuration(r.separate_seconds)}`);
+  if (r.residual_db != null)
+    parts.push(`stems add back up to the original within ${r.residual_db.toFixed(0)} dB (lower = closer)`);
+  if (r.finished_at) parts.push(new Date(r.finished_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }));
+  return parts.join(" · ");
+}
+
 function runLabel(r: Run): string {
   if (!r.excerpt) return `${r.model_name}`;
   const m = r.name.match(/__excerpt-([\d.]+)s-([\d.]+)s/);
@@ -202,9 +268,11 @@ type MixdeskProps = {
   setPractice: Dispatch<SetStateAction<PracticeSettings>>;
   onExport: () => void;
   jobs: Job[];
+  live: MutableRefObject<Handoff | null>;
+  handoff: MutableRefObject<Handoff | null>;
 };
 
-function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, practice, setPractice, onExport, jobs }: MixdeskProps) {
+function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, practice, setPractice, onExport, jobs, live, handoff }: MixdeskProps) {
   const playerRef = useRef<Player | null>(null);
   const [loadedStems, setLoadedStems] = useState<string[]>([]);
   const [loadError, setLoadError] = useState("");
@@ -268,15 +336,21 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
     setLoadedStems([]);
     setPeaks({});
     setLoadError("");
+    const runKey = `${slug}|${run.name}|${run.finished_at}`;
     for (const stem of run.stems) {
       const urls = [api.stemUrl(slug, run.name, stem, "flac"), api.stemUrl(slug, run.name, stem, "wav")];
-      player
-        .load(stem, urls, abort.signal)
+      const kept = decoded.get(`${runKey}|${stem}`);
+      const ready = kept
+        ? Promise.resolve().then(() => player.addDecoded(stem, kept.buffer))
+        : player.load(stem, urls, abort.signal);
+      ready
         .then(() => {
           if (abort.signal.aborted) return;
           const buf = player.buffer(stem)!;
           // 100 peaks per second, so zooming in still shows detail
-          setPeaks((p) => ({ ...p, [stem]: computePeaks(buf, Math.max(3000, Math.ceil(buf.duration * 100))) }));
+          const pk = kept?.peaks ?? computePeaks(buf, Math.max(3000, Math.ceil(buf.duration * 100)));
+          remember(runKey, stem, buf, pk);
+          setPeaks((p) => ({ ...p, [stem]: pk }));
           setLoadedStems((s) => [...s, stem]);
           setDuration(player.duration);
           setMemory(player.memoryBytes());
@@ -515,6 +589,30 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [togglePlay, seek, onExport, setPractice, setLoopPoint, setSpeed, setTranspose, zoomIn, zoomOut, zoomFit, practice.speed, practice.transpose, practice.loop, practice.loop_on]);
+
+  // --- A/B: report where we are; after a switch, carry on from the same spot ---------------
+  useEffect(() => {
+    const s = run.start || 0;
+    live.current = { songTime: position + s, playing, view: view.end > view.start ? { start: view.start + s, end: view.end + s } : null };
+  }, [position, playing, view, run.start, live]);
+  useEffect(() => {
+    if (!allLoaded || !duration) return;
+    const h = handoff.current;
+    handoff.current = null;
+    const p = playerRef.current;
+    if (!h || !p) return;
+    const s = run.start || 0;
+    const t = Math.max(0, Math.min(duration, h.songTime - s));
+    p.seek(t);
+    setPosition(t);
+    if (h.view) {
+      const start = Math.max(0, h.view.start - s);
+      const end = Math.min(duration, h.view.end - s);
+      if (end - start > 1) setView({ start, end });
+    }
+    if (h.playing) void p.play().then(() => setPlaying(true));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allLoaded, duration]);
 
   const update = (stem: string, change: Partial<StemSettings>) =>
     setMixer((m) => ({ ...m, stems: { ...m.stems, [stem]: { ...defaultStemSettings(), ...m.stems[stem], ...change } } }));

@@ -7,7 +7,45 @@ export type ModelInfo = {
   installed: boolean;
   size_mb: number | null;
   license: string;
+  architecture: string;
+  can_download: boolean;
 };
+
+/** One model on the Models screen. */
+export type ModelStatus = {
+  id: string;
+  name: string;
+  architecture: string;
+  stems: string[];
+  size_mb: number | null;
+  license: string;
+  notes: string;
+  source: "builtin" | "local";
+  builtin: boolean;
+  installed: boolean;
+  default: boolean;
+  trusted_pickle: boolean;
+  can_download: boolean;
+  disk_mb: number;
+  partial_mb: number;
+  folder: string;
+  files: string[];
+};
+
+export type Architecture = { id: string; tested: boolean; common: boolean; missing_package: string | null };
+export type ModelList = { default: string | null; models: ModelStatus[]; architectures: Architecture[]; models_folder: string };
+export type VerifyResult = { ok: boolean; files: { file: string; ok: boolean; missing?: boolean; actual?: string; expected?: string }[] };
+/** What the engine made of an uploaded / linked model file. */
+export type UploadedFile = {
+  token: string;
+  kind: "config" | "checkpoint";
+  file: string;
+  size_mb?: number;
+  architecture?: string | null; // config only: the guessed model type
+  stems?: string[];
+  url?: string;
+};
+export type Settings = { device: string };
 
 export type EngineInfo = {
   version: string;
@@ -17,6 +55,7 @@ export type EngineInfo = {
   auto_device: string;
   default_model: string | null;
   models: ModelInfo[];
+  device_setting: string; // Models > Settings: the device for separations
   library: string;
   beat_model_installed: boolean;
   restart_needed: boolean; // the app's files changed since the engine started
@@ -116,7 +155,7 @@ export type Job = {
   slug: string;
   title: string;
   model_id: string | null;
-  kind: "separate" | "analyse" | "lyrics" | "notes";
+  kind: "separate" | "analyse" | "lyrics" | "notes" | "download" | "add_model";
   device: string;
   stems: string[] | null;
   state: "queued" | "running" | "done" | "failed" | "cancelled";
@@ -159,7 +198,18 @@ export const api = {
   saveProject: (slug: string, changes: Partial<Project>) =>
     call<Project>("PUT", `/api/songs/${enc(slug)}/project`, changes),
   removeSong: (slug: string) => call<{ moved_to: string }>("DELETE", `/api/songs/${enc(slug)}`),
-  separate: (slugs: string[], model_id: string, device: string, stems: string[] | null) =>
+  models: () => call<ModelList>("GET", "/api/models"),
+  downloadModel: (id: string) => call<{ job: number }>("POST", `/api/models/${enc(id)}/download`),
+  verifyModel: (id: string) => call<VerifyResult>("POST", `/api/models/${enc(id)}/verify`),
+  deleteModel: (id: string) => call<{ freed_mb: number; removed_from_list: boolean }>("DELETE", `/api/models/${enc(id)}`),
+  setDefaultModel: (model_id: string) => call<ModelList>("PUT", "/api/models/default", { model_id }),
+  configFromLink: (url: string, token: string | null) =>
+    call<UploadedFile>("POST", "/api/models/config-link", { url, token }),
+  addModel: (body: object) => call<{ job: number }>("POST", "/api/models", body),
+  discardUpload: (token: string) => call<{ ok: boolean }>("DELETE", `/api/models/upload/${enc(token)}`),
+  settings: () => call<Settings>("GET", "/api/settings"),
+  saveSettings: (changes: Partial<Settings>) => call<Settings>("PUT", "/api/settings", changes),
+  separate: (slugs: string[], model_id: string, device: string | null, stems: string[] | null) =>
     call<{ added: number[] }>("POST", "/api/jobs", { slugs, model_id, device, stems }),
   analyse: (slugs: string[]) => call<{ added: number[] }>("POST", "/api/jobs", { slugs, kind: "analyse" }),
   pasteLyrics: (slug: string, text: string) =>
@@ -173,9 +223,17 @@ export const api = {
 
   // Upload one file, reporting progress (fetch can't report upload progress, XHR can).
   importFile(file: File, onProgress: (frac: number) => void): Promise<Song> {
+    return upload<Song>("/api/songs", file, onProgress);
+  },
+  uploadModelFile(file: File, token: string | null, onProgress: (frac: number) => void): Promise<UploadedFile> {
+    return upload<UploadedFile>(`/api/models/upload${token ? `?token=${enc(token)}` : ""}`, file, onProgress);
+  },
+};
+
+function upload<T>(url: string, file: File, onProgress: (frac: number) => void): Promise<T> {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open("POST", "/api/songs");
+      xhr.open("POST", url);
       xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
       xhr.onload = () => {
         if (xhr.status >= 200 && xhr.status < 300) resolve(JSON.parse(xhr.responseText));
@@ -194,8 +252,7 @@ export const api = {
       form.append("file", file);
       xhr.send(form);
     });
-  },
-};
+}
 
 // --- small helpers used across screens -----------------------------------
 export function formatTime(seconds: number | null | undefined, tenths = false): string {

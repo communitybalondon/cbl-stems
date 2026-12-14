@@ -1,6 +1,28 @@
 # NOTES
 
-## Where we are: M4 (piano roll) built, waiting on the owner's Mac test
+## Where we are: M5 (model manager) built, waiting on the owner's Mac test
+
+M4 tested on the Mac: bass and vocal lines sit where they're played; guitar/piano a bit cluttered but useful; MIDI into Reaper works. Vertical zoom added after that test.
+
+### M5 done (14 Dec 2026)
+- **Models screen** (`#/models`, "Models" button in the library; `Models.tsx`, `model_manager.py`): every model with its stems, type, size, licence and notes; Download (progress, cancel, resumes a stopped download, tries the mirror), Check files (re-hash against the registry hash / the one recorded at first download / a hash prefix), Make default, Delete (asks; built-ins stay listed as "not downloaded", your own leave the list; songs keep their stems). Refused while a job uses the model.
+- **Downloads and "add model" run on a second job thread** (`jobs.MODEL_KINDS`), so they don't wait behind a separation. A separation with a model that isn't downloaded queues the download itself and waits for it ("Waiting for the model to download").
+- **Add a model, no code needed:** drop the `.yaml` + weights, or paste the two links (Hugging Face `/blob/` page links are turned into download links). The type is guessed from the file name or the settings in the `.yaml` (right for nearly all of vendor/msst's 50+ sample configs) and can be changed; the list of types is read from vendor/msst's code, so updating vendor/msst brings new types with no change here. Types needing an extra package say which (`uv add <package>`). The model is **test-loaded** (safe mode unless "trusted" under Advanced) before it's saved to `registry.local.yaml` with its hashes and links; on failure nothing is kept.
+- **Settings:** the device for new separations (`data/settings.json`), preselected in the Separate dialog.
+- **HTDemucs** (Meta): `htdemucs-6s` and `htdemucs` (4 stems) in the built-in list. demucs 4.1 no longer needs torchaudio; its helper Open-Unmix does, so its one needed file (`filtering.py`, MIT) is copied into `src/cbl_stems/openunmix_filtering/`. Meta's files are pickled, so they load in trusted mode, with their hash checked against the 8 characters Meta puts in the file name (`sha256_prefix`). Configs come from vendor/msst's repo at the pinned commit (full sha256). Tested here with stand-in weights in Meta's format (real weights: Meta's site is blocked from Claude's workspace): 6 stems, 20 s of audio in 57 s on 2 CPU cores.
+  - The 4-stem **fine-tuned** HTDemucs from the plan is really 4 separate models (one per stem, 4× the time); the standard 4-stem model is used instead.
+  - On the CPU, batches are now always 1 (HTDemucs's config asks for 8, which ran Claude's 8 GB workspace out of memory; batching doesn't speed up a CPU). `PYTORCH_ENABLE_MPS_FALLBACK=1` is set so an operation the Apple GPU lacks runs on the CPU instead of failing.
+- **A/B in the song view:** the A/B button (or X) switches to the other separation at the same spot, still playing, same zoom; faders/mutes/solos carry over by stem name. Decoded stems of the last two separations stay in memory: the first switch decodes (1.6 s here), later ones take 0.2 s. A line under the title shows the model, device, time taken, how close the stems add back up to the original, and the date.
+- Command line: `cbl-stems verify [MODEL]`, `cbl-stems delete-model MODEL`.
+
+### Owner's checklist for M5 (on the Mac)
+1. Ctrl+C, `uv run cbl-stems app` (installs demucs; commit uv.lock afterwards).
+2. Library > **Models**: does BS-RoFormer SW show as Downloaded? Press **Check files**.
+3. **Download** HTDemucs 6 stems (~55 MB). Then separate a song you know with it (it's the first real test of Meta's weights here) and compare with **A/B** (or X) while playing. Note the time it took (line under the title).
+4. Try **Add a model** with a model from Hugging Face (e.g. a vocals Mel-RoFormer): drop the files, or paste the two links.
+5. Delete the model you added; check the separations made with it still play.
+
+## M4 (piano roll): done and tested on the Mac
 
 M3 tested on the Mac: key change, cifra, PDF work; the owner isn't happy with the chord detection yet ("come back to it later"): see Future in CLAUDE.md.
 
@@ -94,8 +116,8 @@ Milestones renumbered: M3 = key change + cifra (owner's request), M4 = piano rol
 4. Chords: how close are they? Note the wrong ones (a chord sheet for comparison helps).
 5. Key check: a few songs with known keys, `uv run --with essentia cbl-stems analyse "song" --compare-key`, so we keep the most accurate method.
 
-### Next: M5 (model manager)
-Registry UI, download/verify/add/delete models, per-job model choice, runs from several models side by side, HTDemucs. Plan it with the owner first.
+### Next: M6 (packaging for the team)
+A one-click Mac app and Windows installer, first-run model download. Plan it with the owner first. (Also waiting: better chords.)
 
 ---
 
