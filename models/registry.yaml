@@ -53,3 +53,43 @@ models:
     size_mb: 530
     license: "MIT (weights); trained on MUSDB18-HQ (research dataset)"
     notes: "Older, 4 stems only. Hosted on GitHub, so it's a reliable backup and the test model."
+
+  - id: htdemucs-6s
+    name: "HTDemucs 6 stems (Meta)"
+    architecture: htdemucs
+    stems: [drums, bass, other, vocals, guitar, piano]
+    checkpoint:
+      file: 5c90dfd2-34c22ccb.th
+      urls:
+        - https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/5c90dfd2-34c22ccb.th
+      sha256: ""
+      sha256_prefix: 5c90dfd2     # Meta names its files after the start of their hash
+    config:
+      file: config_htdemucs_6stems.yaml
+      urls:
+        - https://raw.githubusercontent.com/ZFTurbo/Music-Source-Separation-Training/3e6b5011d1a1cd827bd755e87604b11e1d659d5c/configs/config_htdemucs_6stems.yaml
+      sha256: 50922783af3dac02c2a31af675a36417f1be8a990b2ea34405886a8ede1bc99d
+    trusted_pickle: true          # Meta's official files are pickled (not loadable in safe mode)
+    size_mb: 55
+    license: "MIT (Meta, Demucs v4)"
+    notes: "Much smaller and faster than BS-RoFormer; lower quality, and its piano stem is known to be weak. Good for a quick A/B."
+
+  - id: htdemucs
+    name: "HTDemucs 4 stems (Meta)"
+    architecture: htdemucs
+    stems: [drums, bass, other, vocals]
+    checkpoint:
+      file: 955717e8-8726e21a.th
+      urls:
+        - https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th
+      sha256: ""
+      sha256_prefix: 955717e8
+    config:
+      file: config_musdb18_htdemucs.yaml
+      urls:
+        - https://raw.githubusercontent.com/ZFTurbo/Music-Source-Separation-Training/3e6b5011d1a1cd827bd755e87604b11e1d659d5c/configs/config_musdb18_htdemucs.yaml
+      sha256: 3c7198ee7bd023cdd5650439b951fa9631be05fbb6e9a1a047a0df2bc221073b
+    trusted_pickle: true
+    size_mb: 85
+    license: "MIT (Meta, Demucs v4)"
+    notes: "Meta's standard 4-stem model: drums, bass, vocals, other. Fast."

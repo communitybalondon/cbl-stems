@@ -7,18 +7,25 @@
     cbl-stems separate SONG [options]   split a song into stems
     cbl-stems analyse SONG              beats, BPM, key (SONG = a library song name or folder)
     cbl-stems notes SONG [stems]        notes of the stems, for the piano roll
-    cbl-stems add-model ...             add your own checkpoint + config
+    cbl-stems add-model ...             add your own checkpoint + config (or use Models > Add a model)
     cbl-stems set-default MODEL
+    cbl-stems verify [MODEL]            check downloaded model files against their checksums
+    cbl-stems delete-model MODEL        delete a model's files (your own models also leave the list)
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
 
 from . import __version__
+
+# On the Apple GPU, run any operation it doesn't support on the CPU instead of
+# failing (some models, e.g. HTDemucs, use a few). Must be set before PyTorch loads.
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 
 def _progress_printer():
@@ -199,6 +206,38 @@ def cmd_app(args) -> int:
     return 0
 
 
+def cmd_verify(args) -> int:
+    from . import model_manager, registry
+
+    reg = registry.load()
+    ids = [args.model] if args.model else [m.id for m in reg.models.values() if m.is_installed()]
+    if not ids:
+        print("No models are downloaded.")
+        return 0
+    bad = 0
+    for mid in ids:
+        res = model_manager.verify(mid)
+        for f in res["files"]:
+            state = "missing" if f.get("missing") else ("OK" if f["ok"] else "DOESN'T MATCH")
+            print(f"{mid}: {f['file']}: {state}")
+        bad += not res["ok"]
+    return 1 if bad else 0
+
+
+def cmd_delete_model(args) -> int:
+    from . import model_manager, registry
+
+    model = registry.load().get(args.model)
+    if not args.yes:
+        answer = input(f"Delete the files of {model.name} ({model.folder()})? [y/N] ")
+        if answer.strip().lower() not in ("y", "yes"):
+            print("Nothing deleted.")
+            return 1
+    res = model_manager.delete(args.model)
+    print(f"Deleted {res['freed_mb']:.0f} MB." + (" Removed from the list." if res["removed_from_list"] else ""))
+    return 0
+
+
 def cmd_set_default(args) -> int:
     from . import registry
 
@@ -256,6 +295,15 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--license")
     a.add_argument("--notes")
     a.set_defaults(fn=cmd_add_model)
+
+    v = sub.add_parser("verify", help="check downloaded model files against their checksums")
+    v.add_argument("model", nargs="?", help="model id (default: every downloaded model)")
+    v.set_defaults(fn=cmd_verify)
+
+    dm = sub.add_parser("delete-model", help="delete a model's files")
+    dm.add_argument("model")
+    dm.add_argument("-y", "--yes", action="store_true", help="don't ask first")
+    dm.set_defaults(fn=cmd_delete_model)
 
     sd = sub.add_parser("set-default", help="choose the default model")
     sd.add_argument("model")

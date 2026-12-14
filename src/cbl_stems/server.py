@@ -44,8 +44,37 @@ class JobRequest(Strict):
     kind: str = "separate"      # or "analyse", "lyrics", "notes" (stems = which ones)
     model_id: str | None = None
     language: str | None = None  # lyrics only
-    device: str = "auto"
+    device: str | None = None    # None = the device chosen in Settings
     stems: list[str] | None = None
+
+
+class FileRef(Strict):
+    file: str | None = None      # uploaded (or fetched config) file name
+    url: str | None = None       # download link
+
+
+class AddModelRequest(Strict):
+    token: str
+    name: str
+    architecture: str
+    config: FileRef
+    checkpoint: FileRef
+    trusted_pickle: bool = False
+    license: str = ""
+    notes: str = ""
+
+
+class ConfigLink(Strict):
+    token: str | None = None
+    url: str
+
+
+class DefaultModel(Strict):
+    model_id: str
+
+
+class SettingsChange(Strict):
+    device: str | None = None
 
 
 class ExportRequest(Strict):
@@ -126,14 +155,17 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
         from . import registry
 
         reg = registry.load()
+        from . import settings
+
         models = [{
             "id": m.id, "name": m.name, "stems": m.stems, "installed": m.is_installed(),
-            "size_mb": m.size_mb, "license": m.license,
+            "size_mb": m.size_mb, "license": m.license, "architecture": m.architecture,
+            "can_download": bool(m.checkpoint.urls and m.config.urls),
         } for m in reg.models.values()]
         return {
             "version": __version__, "torch": cache["torch"], "platform": platform.platform(),
             "devices": cache["devices"], "auto_device": cache["devices"][0]["id"],
-            "default_model": reg.default_id, "models": models,
+            "default_model": reg.default_id, "models": models, "device_setting": settings.load()["device"],
             "library": str(library.library_dir()),
             "beat_model_installed": beats_checkpoint_installed(),
             "restart_needed": code_fingerprint() != started_fingerprint,
@@ -213,18 +245,137 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
 
     @app.post("/api/jobs")
     def add_jobs(req: JobRequest):
+        from . import registry, settings
+
         added = []
+        device = req.device or settings.load()["device"]
+        model_id = req.model_id
+        if req.kind == "separate":
+            # Resolve the default now, and fetch the model first if it isn't downloaded:
+            # the separation waits for the download.
+            try:
+                model = registry.load().get(req.model_id)
+            except KeyError as e:
+                raise _not_found(e)
+            model_id = model.id
+            if not model.is_installed():
+                if not (model.checkpoint.urls and model.config.urls):
+                    raise HTTPException(400, f"{model.name} has no download link. Add its files on the Models screen.")
+                app.state.jobs.submit_model("download", model.id, model.name)
         for slug in req.slugs:
             if app.state.jobs.active_for(slug):
                 continue  # already queued or running
             try:
-                added.append(app.state.jobs.submit(slug, req.model_id, req.device, req.stems, kind=req.kind,
+                added.append(app.state.jobs.submit(slug, model_id, device, req.stems, kind=req.kind,
                                                    language=req.language).id)
             except KeyError as e:
                 raise _not_found(e)
             except ValueError as e:
                 raise HTTPException(400, str(e))
         return {"added": added}
+
+    # --- models (the Models screen) -----------------------------------------
+    from . import model_manager
+
+    @app.get("/api/models")
+    def models():
+        return model_manager.model_list()
+
+    @app.post("/api/models/{model_id}/download")
+    def download_model(model_id: str):
+        from . import registry
+
+        try:
+            model = registry.load().get(model_id)
+        except KeyError as e:
+            raise _not_found(e)
+        if not (model.checkpoint.urls and model.config.urls):
+            raise HTTPException(400, f"{model.name} has no download link.")
+        return {"job": app.state.jobs.submit_model("download", model.id, model.name).id}
+
+    @app.post("/api/models/{model_id}/verify")
+    def verify_model(model_id: str):
+        try:
+            return model_manager.verify(model_id)
+        except KeyError as e:
+            raise _not_found(e)
+
+    @app.delete("/api/models/{model_id}")
+    def delete_model(model_id: str):
+        busy = app.state.jobs.model_busy(model_id)
+        if busy:
+            raise HTTPException(409, f"This model is in use ({busy.kind}: {busy.title}). Wait or cancel that first.")
+        try:
+            return model_manager.delete(model_id)
+        except KeyError as e:
+            raise _not_found(e)
+
+    @app.put("/api/models/default")
+    def set_default_model(req: DefaultModel):
+        from . import registry
+
+        try:
+            registry.load().get(req.model_id)
+        except KeyError as e:
+            raise _not_found(e)
+        registry.set_default(req.model_id)
+        return model_manager.model_list()
+
+    @app.post("/api/models/upload")
+    def upload_model_file(file: UploadFile, token: str | None = None):
+        """One model file (.yaml or weights) for "Add a model"; returns what it is."""
+        token = token or model_manager.new_token()
+        try:
+            kind = model_manager.kind_of(file.filename or "")
+            path = model_manager.save_upload(token, file.filename or "", file.file)
+            out = {"token": token, "kind": kind, "file": path.name, "size_mb": round(path.stat().st_size / 1e6, 1)}
+            if kind == "config":
+                out.update(model_manager.inspect_config(path))
+            return out
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/models/config-link")
+    def config_from_link(req: ConfigLink):
+        token = req.token or model_manager.new_token()
+        try:
+            return {"token": token, "kind": "config", **model_manager.fetch_config(token, req.url)}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except OSError as e:
+            raise HTTPException(400, f"Couldn't download that link: {e}")
+
+    @app.post("/api/models")
+    def add_model(req: AddModelRequest):
+        payload = req.model_dump()
+        if not req.name.strip():
+            raise HTTPException(400, "Give the model a name.")
+        if not (req.checkpoint.file or req.checkpoint.url):
+            raise HTTPException(400, "Add the model file (or its link).")
+        return {"job": app.state.jobs.submit_model("add_model", None, f"Adding {req.name.strip()}", payload).id}
+
+    @app.delete("/api/models/upload/{token}")
+    def discard_upload(token: str):
+        try:
+            model_manager.discard_upload(token)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
+
+    @app.get("/api/settings")
+    def get_settings():
+        from . import settings
+
+        return settings.load()
+
+    @app.put("/api/settings")
+    def put_settings(req: SettingsChange):
+        from . import devices, settings
+
+        changes = req.model_dump(exclude_none=True)
+        if "device" in changes and changes["device"] not in devices.CHOICES:
+            raise HTTPException(400, f"Unknown device '{changes['device']}'")
+        return settings.save(changes)
 
     @app.delete("/api/jobs/{job_id}")
     def cancel_job(job_id: int):

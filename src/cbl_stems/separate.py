@@ -228,6 +228,8 @@ def separate_file(
     chunk_size = int(chunk_seconds * sr) if chunk_seconds else int(getattr(inf, "chunk_size", None) or config.audio.chunk_size)
     overlap = int(num_overlap or getattr(inf, "num_overlap", 2))
     batch_size = int(getattr(inf, "batch_size", 1))
+    if device.type == "cpu":
+        batch_size = 1  # batching doesn't speed up the CPU, and big batches can run it out of memory
     amp = amp_dtype_for(device, config)
 
     t1 = time.perf_counter()

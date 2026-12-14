@@ -1,6 +1,10 @@
 """Separation and analysis jobs, run one at a time in a background thread.
 
-The web server adds jobs here and reads their state; the worker thread does the
+Model downloads and "add model" jobs have a second thread of their own, so a
+download doesn't wait behind a separation (and a separation whose model is still
+downloading waits for it).
+
+The web server adds jobs here and reads their state; the worker threads do the
 slow work so the app never freezes. Jobs live in memory only: if the app is
 closed, a running job stops and the queue is forgotten (the stems already
 written stay on disk).
@@ -22,6 +26,7 @@ from . import library
 RunFn = Callable[["Job", Callable[[float], None], Callable[[], bool], Callable[[str], None]], str]
 
 KEEP_FINISHED = 30
+MODEL_KINDS = ("download", "add_model")   # run on the second thread
 
 
 @dataclass
@@ -30,7 +35,7 @@ class Job:
     slug: str
     title: str
     model_id: str | None
-    kind: str = "separate"               # "separate", "analyse", "lyrics" or "notes"
+    kind: str = "separate"               # "separate", "analyse", "lyrics", "notes", "download" or "add_model"
     language: str | None = None          # lyrics: "pt", "en"... (None = detect)
     device: str = "auto"
     stems: list[str] | None = None       # stems to keep (None = all)
@@ -45,6 +50,7 @@ class Job:
     progress_started_at: float | None = None
     finished_at: float | None = None
     cancel_requested: bool = False
+    payload: dict | None = None          # add_model: what to add (name, files/links...)
 
     def eta_seconds(self) -> float | None:
         if self.state != "running" or not self.progress_started_at or self.progress <= 0.02:
@@ -54,6 +60,7 @@ class Job:
 
     def to_dict(self) -> dict:
         d = asdict(self)
+        d.pop("payload", None)
         d["eta_seconds"] = self.eta_seconds()
         d["elapsed_seconds"] = (self.finished_at or time.time()) - self.started_at if self.started_at else None
         return d
@@ -71,6 +78,27 @@ def real_work(job: Job, progress, should_cancel, log) -> str:
 
         notes.transcribe(job.slug, job.stems, progress=progress, should_cancel=should_cancel, log=log)
         return ""
+    if job.kind == "download":
+        from . import downloads, registry
+
+        model = registry.load().get(job.model_id)
+
+        def shown(done: int, total: int | None, name: str) -> None:
+            if total and name == model.checkpoint.file:  # the config is tiny: show the model file
+                progress(done / total)
+                log(f"Downloading {done / 1e6:.0f} / {total / 1e6:.0f} MB")
+
+        downloads.fetch_model(model, shown, should_cancel,
+                              log=lambda t: log("Trying the mirror") if "mirror" in t else None)
+        log("Checking the files")
+        return model.id
+    if job.kind == "add_model":
+        from . import model_manager
+
+        job.model_id = None
+        new_id = model_manager.add_model(job.payload or {}, progress, should_cancel, log)
+        job.model_id = new_id
+        return new_id
     if job.kind == "lyrics":
         from . import cifra, lyrics
 
@@ -111,8 +139,11 @@ class JobManager:
         self._lock = threading.Lock()
         self._wake = threading.Condition(self._lock)
         self.version = 0                  # goes up on every change (the UI listens for this)
-        self._worker = threading.Thread(target=self._loop, name="cbl-stems-jobs", daemon=True)
+        self._worker = threading.Thread(target=self._loop, args=("main",), name="cbl-stems-jobs", daemon=True)
         self._worker.start()
+        self._model_worker = threading.Thread(target=self._loop, args=("models",), name="cbl-stems-models",
+                                              daemon=True)
+        self._model_worker.start()
 
     # --- used by the web server ---------------------------------------------
     def submit(self, slug: str, model_id: str | None, device: str = "auto", stems: list[str] | None = None,
@@ -128,6 +159,28 @@ class JobManager:
             self._changed()
             self._wake.notify_all()
             return job
+
+    def submit_model(self, kind: str, model_id: str | None, title: str, payload: dict | None = None) -> Job:
+        """A model download or "add model" job (no song)."""
+        if kind not in MODEL_KINDS:
+            raise ValueError(f"Unknown model job kind '{kind}'")
+        with self._lock:
+            for j in self._jobs:
+                if j.kind == kind and model_id and j.model_id == model_id and j.state in ("queued", "running"):
+                    return j  # already on its way
+            job = Job(id=next(self._ids), slug="", title=title, model_id=model_id, kind=kind, payload=payload)
+            self._jobs.append(job)
+            self._changed()
+            self._wake.notify_all()
+            return job
+
+    def model_busy(self, model_id: str) -> Job | None:
+        """A queued/running job that uses or fetches this model (so it can't be deleted now)."""
+        with self._lock:
+            for j in self._jobs:
+                if j.model_id == model_id and j.state in ("queued", "running") and j.kind in ("separate", *MODEL_KINDS):
+                    return j
+        return None
 
     def cancel(self, job_id: int) -> bool:
         with self._lock:
@@ -167,24 +220,37 @@ class JobManager:
     def _changed(self) -> None:
         self.version += 1  # called with the lock held
 
-    def _next(self) -> Job:
+    def _waiting_for_download(self, job: Job) -> bool:
+        return job.kind == "separate" and any(
+            j.kind == "download" and j.model_id == job.model_id and j.state in ("queued", "running") for j in self._jobs
+        )
+
+    def _next(self, lane: str) -> Job:
         with self._lock:
             while True:
                 for job in self._jobs:
-                    if job.state == "queued":
-                        job.state, job.started_at, job.message = "running", time.time(), "Starting"
-                        self._changed()
-                        return job
+                    if job.state != "queued" or (job.kind in MODEL_KINDS) != (lane == "models"):
+                        continue
+                    if self._waiting_for_download(job):
+                        if job.message != "Waiting for the model to download":
+                            job.message = "Waiting for the model to download"
+                            self._changed()
+                        continue
+                    job.state, job.started_at, job.message = "running", time.time(), "Starting"
+                    self._changed()
+                    return job
                 self._wake.wait()
 
-    def _loop(self) -> None:
+    def _loop(self, lane: str = "main") -> None:
         while True:
-            job = self._next()
+            job = self._next(lane)
             last_shown = [-1.0]
 
             def progress(frac: float, job=job) -> None:
                 with self._lock:
                     job.progress = float(frac)
+                    if job.progress_started_at is None and frac > 0:
+                        job.progress_started_at = time.time()
                     if frac - last_shown[0] >= 0.002 or frac >= 1:  # don't flood the UI
                         last_shown[0] = frac
                         self._changed()
@@ -195,6 +261,10 @@ class JobManager:
             def log(text: str, job=job) -> None:
                 # separate_file() reports its steps as text lines; turn them into a short status.
                 with self._lock:
+                    if job.kind in MODEL_KINDS:
+                        job.message = text.strip()
+                        self._changed()
+                        return
                     if text.startswith("Device: "):
                         job.device_name = job.device_name or text.removeprefix("Device: ")
                     elif text.startswith(("Chunk ", "Finding the beats", "Listening")):  # just before the slow part
@@ -231,7 +301,9 @@ class JobManager:
                     for old in done[:-KEEP_FINISHED]:
                         self._jobs.remove(old)
                     self._changed()
-                _free_gpu_memory()
+                    self._wake.notify_all()  # a separation may have been waiting for this download
+                if lane == "main":
+                    _free_gpu_memory()
 
 
 def _free_gpu_memory() -> None:

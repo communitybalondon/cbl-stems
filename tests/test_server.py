@@ -36,6 +36,11 @@ def fake_separation(job, progress, should_cancel, log):
 def client(home):
     from cbl_stems.server import create_app
 
+    from cbl_stems import registry
+
+    for _, path in registry.load().get(None).files():  # the default model counts as downloaded
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"")
     jobs = JobManager(run_fn=fake_separation)
     with TestClient(create_app(jobs)) as c:
         c.jobs = jobs
