@@ -17,6 +17,9 @@ Owner's choices: private repo, he shares the files himself (no in-app updates); 
 - **Owner's additions (after M6 was built, before the first build):** library search over titles and lyrics (cifra incl. edits, pasted lyrics, Whisper; accent- and case-insensitive; every word must match; the matching line is shown), rename (✎; the folder keeps its name, the cifra's PDF title follows), Key/BPM columns show the key and speed last played (`C major → D major`, `145 → 123`), and ↺ Original / ↺ Reset buttons for key and speed in the song view (they appear only when changed).
 - **uv.lock needs the owner's run** (new dependency imageio-ffmpeg; Claude's workspace can't lock: the PyTorch index is blocked). Build after that lock is pushed.
 
+### M6 Mac test (14 Dec 2026): works
+The 0.6.0 Mac app opened with no warning (the zip came through his folder, not a browser download, so it wasn't quarantined: team members will still see "Open Anyway" once). Model download from the Welcome page worked; separated a song, chords, tempo and key change all fine. Windows test next.
+
 ### Owner's checklist for M6
 1. Ctrl+C, `uv run cbl-stems app` (adds imageio-ffmpeg to uv.lock); commit + push uv.lock.
 2. Build: `brew install makensis` once, then `uv run python packaging/build.py` (or ask Claude to build and drop the files in `dist/`).
