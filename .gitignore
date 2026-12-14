@@ -30,3 +30,6 @@ ui/node_modules/
 Thumbs.db
 .vscode/
 .idea/
+
+# Basic Pitch model: small (2 MB), part of its source, committed on purpose
+!src/cbl_stems/basic_pitch/nmp.onnx

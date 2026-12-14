@@ -6,6 +6,7 @@
     cbl-stems download [MODEL]          download a model (default model if none given)
     cbl-stems separate SONG [options]   split a song into stems
     cbl-stems analyse SONG              beats, BPM, key (SONG = a library song name or folder)
+    cbl-stems notes SONG [stems]        notes of the stems, for the piano roll
     cbl-stems add-model ...             add your own checkpoint + config
     cbl-stems set-default MODEL
 """
@@ -158,6 +159,18 @@ def cmd_analyse(args) -> int:
     return 0
 
 
+def cmd_notes(args) -> int:
+    from . import notes
+
+    slug = _find_song(args.song)
+    done = notes.transcribe(slug, args.stems or None, progress=_progress_printer())
+    print()
+    for stem in done:
+        n = len(notes.read(slug, stem)["notes"])
+        print(f"{stem}: {n} notes")
+    return 0
+
+
 def cmd_add_model(args) -> int:
     from . import downloads, msst_bridge, registry
 
@@ -228,6 +241,11 @@ def main(argv: list[str] | None = None) -> int:
     an.add_argument("--device", default="auto", choices=["auto", "cuda", "mps", "cpu"])
     an.add_argument("--compare-key", action="store_true", help="print the key from every method (no file written)")
     an.set_defaults(fn=cmd_analyse)
+
+    nt = sub.add_parser("notes", help="find the notes of a library song's stems (for the piano roll)")
+    nt.add_argument("song", help="the song's name or folder in the library")
+    nt.add_argument("stems", nargs="*", help="which stems (default: all except drums)")
+    nt.set_defaults(fn=cmd_notes)
 
     a = sub.add_parser("add-model", help="add your own model files")
     a.add_argument("--id", required=True, help="short id, e.g. my-new-roformer")

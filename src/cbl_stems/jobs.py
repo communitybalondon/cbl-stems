@@ -30,7 +30,7 @@ class Job:
     slug: str
     title: str
     model_id: str | None
-    kind: str = "separate"               # "separate", "analyse" or "lyrics"
+    kind: str = "separate"               # "separate", "analyse", "lyrics" or "notes"
     language: str | None = None          # lyrics: "pt", "en"... (None = detect)
     device: str = "auto"
     stems: list[str] | None = None       # stems to keep (None = all)
@@ -65,6 +65,11 @@ def real_work(job: Job, progress, should_cancel, log) -> str:
         from . import analysis
 
         analysis.analyse(job.slug, job.device, progress=progress, should_cancel=should_cancel, log=log)
+        return ""
+    if job.kind == "notes":
+        from . import notes
+
+        notes.transcribe(job.slug, job.stems, progress=progress, should_cancel=should_cancel, log=log)
         return ""
     if job.kind == "lyrics":
         from . import cifra, lyrics
@@ -112,7 +117,7 @@ class JobManager:
     # --- used by the web server ---------------------------------------------
     def submit(self, slug: str, model_id: str | None, device: str = "auto", stems: list[str] | None = None,
                kind: str = "separate", language: str | None = None) -> Job:
-        if kind not in ("separate", "analyse", "lyrics"):
+        if kind not in ("separate", "analyse", "lyrics", "notes"):
             raise ValueError(f"Unknown job kind '{kind}'")
         folder = library.song_dir(slug)  # raises if the song doesn't exist
         title = library.song_summary(folder)["title"]

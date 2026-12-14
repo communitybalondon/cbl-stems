@@ -41,7 +41,7 @@ class Strict(BaseModel):
 
 class JobRequest(Strict):
     slugs: list[str]
-    kind: str = "separate"      # or "analyse", "lyrics"
+    kind: str = "separate"      # or "analyse", "lyrics", "notes" (stems = which ones)
     model_id: str | None = None
     language: str | None = None  # lyrics only
     device: str = "auto"
@@ -250,6 +250,52 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
 
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    # --- notes (piano roll) ---------------------------------------------------
+    @app.get("/api/songs/{slug}/notes")
+    def notes_list(slug: str):
+        from . import notes as nt
+
+        try:
+            summary = library.song_details(slug)
+        except KeyError as e:
+            raise _not_found(e)
+        run = next((r for r in summary["runs"] if r["name"] == summary["run"]), None)
+        return {"available": nt.available(slug), "pitched": nt.pitched_stems(run["stems"]) if run else []}
+
+    @app.get("/api/songs/{slug}/notes/{stem}.mid")
+    def notes_midi(slug: str, stem: str, transpose: int = 0):
+        from . import notes as nt
+
+        try:
+            data = nt.read(slug, stem)
+            title = library.song_summary(library.song_dir(slug))["title"]
+            analysis = library.read_analysis(library.song_dir(slug)) or {}
+        except KeyError as e:
+            raise _not_found(e)
+        if not data:
+            raise HTTPException(404, f"No notes for {stem} yet.")
+        bpm = (analysis.get("tempo") or {}).get("bpm")
+        shift = data.get("start", 0.0)  # notes of an excerpt run are in excerpt time
+        notes_song = [[n[0] + shift, n[1] + shift, n[2], n[3]] for n in data["notes"]]
+        midi = nt.to_midi(notes_song, bpm=bpm, transpose=transpose, name=f"{title} - {stem}",
+                          program=nt.GM_PROGRAMS.get(stem, 0))
+        suffix = f" ({transpose:+d} st)" if transpose else ""
+        name = export.safe_filename(f"{title} - {stem}{suffix}") + ".mid"
+        return Response(midi, media_type="audio/midi",
+                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_quote(name)}"})
+
+    @app.get("/api/songs/{slug}/notes/{stem}")
+    def notes_get(slug: str, stem: str):
+        from . import notes as nt
+
+        try:
+            data = nt.read(slug, stem)
+        except KeyError as e:
+            raise _not_found(e)
+        if not data:
+            raise HTTPException(404, f"No notes for {stem} yet.")
+        return data
 
     # --- lyrics and cifra ------------------------------------------------------
     @app.get("/api/songs/{slug}/cifra")
