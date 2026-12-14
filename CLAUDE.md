@@ -40,10 +40,12 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 ## Code map (M5)
 ```
 src/cbl_stems/
-  cli.py          command line: app, info, models, download, separate, analyse, add-model, set-default
+  cli.py          command line: app, info, models, download, separate, analyse, notes, add-model, set-default,
+                  verify, delete-model
   server.py       FastAPI app for the browser UI (/api/...), serves the built UI from web/
   library.py      song folders: import, list, runs, project.json, remove (to data/trash)
-  jobs.py         one-at-a-time separation queue in a background thread (progress, ETA, cancel)
+  jobs.py         job queue: separations/analysis one at a time in one thread, model downloads/adds in a second
+                  (progress, ETA, cancel)
   export.py       stem/mix export (same mixing maths as the browser player)
   analysis.py     analysis.json: beat grid, BPM, time signature, key, chords (runs after each separation)
   beats.py        Beat This! wrapper: our own log-mel (no torchaudio), chunked inference, grid clean-up (DP + bar Viterbi)
@@ -141,8 +143,8 @@ Pick the model, then which stems to keep. Shows progress, the estimated time lef
 4. **Piano roll panel:** pick one stem (or overlay two, e.g. bass + piano). Notes scroll with the playhead. It has a keyboard down the left side and bar/beat lines from the beat grid. You can zoom both horizontally and vertically, and highlight the notes in the detected key's scale. Clicking a note shows its name (e.g. "F#3").
 5. **Export:** selected stems (WAV/FLAC), the current mix (e.g. "everything but guitar"), MIDI per stem, and a time range.
 
-### Settings
-Choose the compute device, the library folder, the models folder, and the default model.
+### Models (built in M5)
+Download, check, delete and add models, choose the default model, and the device for new separations (a small Settings box at the top). The library and models folders stay a start-up setting (`CBL_STEMS_HOME`).
 
 ## Engine requirements (the critical part)
 - Split long songs into overlapping chunks with crossfades (done: `separate.demix`). The accumulators live on the CPU, so the GPU only holds one batch. Mixed precision (float16) is used on NVIDIA only; Apple GPU and CPU run in float32. On out-of-memory, it retries with batch 1, then halves the chunk (minimum 3 s).
