@@ -55,6 +55,8 @@ class ExportRequest(Strict):
     format: str = "wav"
     start: float = 0.0
     end: float | None = None
+    semitones: float = 0       # key change
+    speed: float = 1.0         # speed change, pitch kept
 
 
 class RevealRequest(Strict):
@@ -238,7 +240,8 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
     def do_export(slug: str, req: ExportRequest):
         try:
             return export.export(slug, req.run, kind=req.kind, stems=req.stems, mixer=req.mixer,
-                                 fmt=req.format, start=req.start, end=req.end)
+                                 fmt=req.format, start=req.start, end=req.end,
+                                 semitones=req.semitones, speed=req.speed)
         except KeyError as e:
             raise _not_found(e)
         except ValueError as e:

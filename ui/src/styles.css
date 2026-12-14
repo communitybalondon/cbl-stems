@@ -207,3 +207,5 @@ button.zb.fit { width: auto; padding: 0 6px; font-size: 11px; }
 .scroller input { flex: 1; }
 
 select.metre { font-size: 16px; font-weight: 600; padding: 2px 6px; }
+
+button.accent-btn { background: var(--accent); border-color: var(--accent); color: #1a1406; font-weight: 600; }

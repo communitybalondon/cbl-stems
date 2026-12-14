@@ -80,10 +80,11 @@ export type PracticeSettings = {
   click_on: boolean;
   click_db: number;
   metre: string | null; // the time signature chosen by hand (null = the detected one)
+  transpose: number; // key change in semitones
 };
 
 export function defaultPractice(): PracticeSettings {
-  return { loop: null, loop_on: false, snap: "bar", speed: 1, click_on: false, click_db: -6, metre: null };
+  return { loop: null, loop_on: false, snap: "bar", speed: 1, click_on: false, click_db: -6, metre: null, transpose: 0 };
 }
 
 export type StemSettings = { volume_db: number; pan: number; mute: boolean; solo: boolean };

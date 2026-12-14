@@ -38,6 +38,7 @@ export class Player {
   private startedAt = 0; // audio-clock time when playback (re)started
   private offset = 0; // song position at startedAt
   private rate = 1;
+  private semitones = 0; // key change
   private loop: Loop | null = null;
   duration = 0;
 
@@ -115,6 +116,11 @@ export class Player {
     return this.rate;
   }
 
+  /** The original buffers play untouched unless the speed or the key is changed. */
+  private needsStretch(rate = this.rate, semitones = this.semitones) {
+    return rate !== 1 || semitones !== 0;
+  }
+
   // --- the clock ----------------------------------------------------------------------
   /** Song position at a given audio-clock time (now, by default). */
   positionAt(time: number): number {
@@ -168,7 +174,7 @@ export class Player {
     await this.ctx.resume();
     if (this.offset >= this.duration - 0.01) this.offset = this.loop ? this.loop.start : 0;
     if (this.loop && this.offset >= this.loop.end) this.offset = this.loop.start;
-    const useStretch = this.rate !== 1;
+    const useStretch = this.needsStretch();
     if (useStretch) await this.ensureStretch();
     const when = this.ctx.currentTime + (useStretch ? Math.max(START_DELAY, this.stretchLatency) : START_DELAY);
     this.startedAt = when;
@@ -205,35 +211,46 @@ export class Player {
   }
 
   /** 1 = normal speed (pitch never changes). */
-  async setSpeed(rate: number) {
-    rate = Math.max(0.25, Math.min(2, rate));
-    if (rate === this.rate) return;
+  setSpeed(rate: number) {
+    return this.retune(Math.max(0.25, Math.min(2, rate)), this.semitones);
+  }
+
+  /** Key change in semitones (speed unchanged). */
+  setTranspose(semitones: number) {
+    return this.retune(this.rate, Math.max(-12, Math.min(12, Math.round(semitones))));
+  }
+
+  private async retune(rate: number, semitones: number) {
+    if (rate === this.rate && semitones === this.semitones) return;
+    const needStretch = this.needsStretch(rate, semitones);
     if (!this.playing) {
       this.rate = rate;
-      if (rate !== 1 && this.order.length) await this.ensureStretch(); // get it ready for Play (once all stems are loaded)
+      this.semitones = semitones;
+      if (needStretch && this.order.length) await this.ensureStretch(); // get it ready for Play (once all stems are loaded)
       return;
     }
-    const needStretch = rate !== 1;
     if (needStretch) await this.ensureStretch();
     // Hand over at a time slightly ahead, at the position the old speed reaches by then.
     const when = this.ctx.currentTime + (needStretch ? Math.max(START_DELAY, this.stretchLatency) : START_DELAY);
     const pos = this.positionAt(when);
     if (needStretch && this.usingStretch) {
-      // already stretching: just change the rate, smoothly
-      void this.stretch!.schedule({ output: when, outputTime: when, rate });
+      // already stretching: just change the rate/pitch, smoothly
+      void this.stretch!.schedule({ output: when, outputTime: when, rate, semitones });
+      this.rate = rate;
+      this.semitones = semitones;
     } else {
       this.stopEngine(when);
       this.rate = rate;
+      this.semitones = semitones;
       this.startEngine(when, pos);
     }
-    this.rate = rate;
     this.offset = pos;
     this.startedAt = when;
     this.resetClicks();
   }
 
   private startEngine(when: number, from: number) {
-    if (this.rate === 1) {
+    if (!this.needsStretch()) {
       for (const ch of this.channels.values()) {
         const src = this.ctx.createBufferSource();
         src.buffer = ch.buffer;
@@ -255,6 +272,7 @@ export class Player {
         active: true,
         input: from,
         rate: this.rate,
+        semitones: this.semitones,
         loopStart: l ? l.start : 0,
         loopEnd: l ? l.end : 0,
       });
@@ -281,7 +299,7 @@ export class Player {
     this.usingStretch = false;
   }
 
-  /** Create the stretch node the first time a speed other than 100% is used (this doubles the audio memory). */
+  /** Create the stretch node the first time the speed or key is changed (this doubles the audio memory). */
   private ensureStretch(): Promise<StretchNode> {
     if (this.stretchReady) return this.stretchReady;
     this.stretchReady = (async () => {

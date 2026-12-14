@@ -84,6 +84,32 @@ def mix_label(mixer: dict, stems: list[str]) -> str:
     return "mix " + ", ".join(playing) + " only"
 
 
+def retune(audio: np.ndarray, sr: int, semitones: float = 0, speed: float = 1.0) -> np.ndarray:
+    """Key change and/or speed change (pitch kept) with Signalsmith Stretch, like the player.
+
+    audio is (channels, samples); all channels are processed together, so stems
+    processed in one go still line up and add up.
+    """
+    if not semitones and speed == 1:
+        return audio
+    import python_stretch as ps
+
+    st = ps.Signalsmith.Stretch()
+    st.preset(audio.shape[0], sr)
+    st.setTransposeSemitones(float(semitones), 8000 / sr)   # same tonality limit as the browser
+    st.setTimeFactor(float(speed))                           # 0.8 = slower
+    return st.process(np.ascontiguousarray(audio, dtype=np.float32))
+
+
+def _retune_label(semitones: float, speed: float) -> str:
+    parts = []
+    if semitones:
+        parts.append(f"{semitones:+g} st")
+    if speed != 1:
+        parts.append(f"{round(speed * 100)}%")
+    return f" ({', '.join(parts)})" if parts else ""
+
+
 def _write(path: Path, audio: np.ndarray, sr: int, fmt: str) -> None:
     container, subtype = FORMATS[fmt]
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -91,8 +117,10 @@ def _write(path: Path, audio: np.ndarray, sr: int, fmt: str) -> None:
 
 
 def export(slug: str, run: str, *, kind: str, stems: list[str] | None = None, mixer: dict | None = None,
-           fmt: str = "wav", start: float = 0.0, end: float | None = None) -> dict:
+           fmt: str = "wav", start: float = 0.0, end: float | None = None,
+           semitones: float = 0, speed: float = 1.0) -> dict:
     """kind: "stems" (one file per selected stem) or "mix" (one file, the mixer as set).
+    semitones / speed: key change and speed change (pitch kept), as in the player.
 
     Returns {"folder", "files": [names], "download": name, "gain_db", "note"}.
     """
@@ -108,7 +136,10 @@ def export(slug: str, run: str, *, kind: str, stems: list[str] | None = None, mi
     end = float(end) if end else None
     if end is not None and end <= start:
         raise ValueError("The end of the range must be after the start.")
+    if not -12 <= semitones <= 12 or not 0.25 <= speed <= 2:
+        raise ValueError("Key change must be within ±12 semitones and speed between 25% and 200%.")
     suffix = f" ({_time_label(start)}-{_time_label(end)})" if (start or end) else ""
+    suffix += _retune_label(semitones, speed)
     # The stems were turned down when written, if they would have clipped; turn them back up.
     undo = db_to_gain(-float(info.get("gain_db") or 0.0))
     mixer = mixer or {}
@@ -121,6 +152,11 @@ def export(slug: str, run: str, *, kind: str, stems: list[str] | None = None, mi
         sr = 44100
         for s in chosen:
             tracks[s], sr = _read(library.stem_file(slug, run, s), start, end)
+        if semitones or speed != 1:
+            # all stems in one go (2 channels each), so they stay locked together
+            n = min(a.shape[1] for a in tracks.values())
+            together = retune(np.concatenate([a[:, :n] for a in tracks.values()]), sr, semitones, speed)
+            tracks = {s: together[2 * i: 2 * i + 2] for i, s in enumerate(tracks)}
         peak = max(float(np.abs(a).max(initial=0)) for a in tracks.values()) * undo
         gain = undo if peak <= CEILING else undo * CEILING / peak   # same gain for all: they still add up
         names = []
@@ -143,6 +179,7 @@ def export(slug: str, run: str, *, kind: str, stems: list[str] | None = None, mi
             ref, sr = _read(library.stem_file(slug, run, info["stems"][0]), start, end)
             mix = np.zeros_like(ref)
         mix = mix * db_to_gain(float(mixer.get("master_db", 0.0)))
+        mix = retune(mix, sr, semitones, speed)
         peak = float(np.abs(mix).max(initial=0))
         gain = 1.0 if peak <= CEILING else CEILING / peak
         name = f"{title} - {mix_label(mixer, info['stems'])}{suffix}.{fmt}"

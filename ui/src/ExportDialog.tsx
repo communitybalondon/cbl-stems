@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from "react";
 import { api, formatTime, stemColour, type ExportResult, type Mixer, type Run } from "./api";
+import { semitoneLabel } from "./music";
 
 type Props = {
   slug: string;
@@ -7,11 +8,15 @@ type Props = {
   mixer: Mixer;
   duration: number;
   loop: { start: number; end: number } | null;
+  transpose: number;
+  speed: number;
   onClose: () => void;
 };
 
 // Export the current mix, or stem files, as 24-bit WAV/FLAC (rendered by the engine at full quality).
-export default function ExportDialog({ slug, run, mixer, duration, loop, onClose }: Props) {
+export default function ExportDialog({ slug, run, mixer, duration, loop, transpose, speed, onClose }: Props) {
+  const changed = transpose !== 0 || speed !== 1;
+  const [useChange, setUseChange] = useState(changed);
   const [kind, setKind] = useState<"mix" | "stems">("mix");
   const [format, setFormat] = useState<"wav" | "flac">("wav");
   const [stems, setStems] = useState<Set<string>>(new Set(run.stems));
@@ -39,6 +44,8 @@ export default function ExportDialog({ slug, run, mixer, duration, loop, onClose
         format,
         start: whole ? 0 : start,
         end: whole ? null : end,
+        semitones: useChange ? transpose : 0,
+        speed: useChange ? speed : 1,
       });
       setResult(res);
     } catch (e) {
@@ -110,6 +117,18 @@ export default function ExportDialog({ slug, run, mixer, duration, loop, onClose
                 </label>
               </div>
             </div>
+            {changed && (
+              <div className="field">
+                <span>Key / speed</span>
+                <label className="radios">
+                  <span>
+                    <input type="checkbox" checked={useChange} onChange={(e) => setUseChange(e.target.checked)} /> Use the
+                    player's settings:{transpose !== 0 && ` key ${semitoneLabel(transpose)}`}
+                    {speed !== 1 && ` speed ${Math.round(speed * 100)}%`}
+                  </span>
+                </label>
+              </div>
+            )}
             {!rangeOk && <p className="error-text">The range should look like 1:05 to 2:30.</p>}
             {error && <p className="error-text">{error}</p>}
             <div className="buttons">

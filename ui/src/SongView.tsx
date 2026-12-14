@@ -30,6 +30,7 @@ import { ChordStrip, Ruler } from "./Ruler";
 import SeparateDialog, { JobProgress } from "./SeparateDialog";
 import { activeJob } from "./useJobs";
 import Waveform, { type Grid, type View } from "./Waveform";
+import { semitoneLabel, transposeChord, transposeKey, usesFlats } from "./music";
 
 const CONTROLS_WIDTH = 300; // px: the mixer strip on the left of each lane
 const MIN_VIEW_SECONDS = 3; // the most you can zoom in
@@ -162,6 +163,8 @@ export default function SongView({ slug, info, jobs }: Props) {
           mixer={mixer}
           duration={run.audio_seconds ?? song.duration ?? 0}
           loop={practice.loop}
+          transpose={practice.transpose}
+          speed={practice.speed}
           onClose={() => setExportOpen(false)}
         />
       )}
@@ -220,9 +223,17 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
     const shift = (t: number) => t - (run.start || 0);
     const beats = metre.beats.map(shift);
     const downbeats = metre.downbeats.map(shift).filter((t) => t >= -0.01);
-    const chords = (analysis.chords?.segments ?? []).map((s) => ({ ...s, start: shift(s.start), end: shift(s.end) }));
+    // Chord names follow the key change, spelled for the new key.
+    const st = practice.transpose;
+    const flats = usesFlats(transposeKey(analysis.key.name, st));
+    const chords = (analysis.chords?.segments ?? []).map((s) => ({
+      ...s,
+      start: shift(s.start),
+      end: shift(s.end),
+      chord: transposeChord(s.chord, st, flats),
+    }));
     return { beats, downbeats, numbers: metre.beat_numbers, chords };
-  }, [analysis, metre, run.start]);
+  }, [analysis, metre, run.start, practice.transpose]);
 
   const lineGrid: Grid | null = useMemo(() => (grid ? { beats: grid.beats, bars: grid.downbeats } : null), [grid]);
 
@@ -301,9 +312,19 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
 
   useEffect(() => {
     const p = playerRef.current;
-    // (the first speed change makes a second copy of the audio for the stretcher: show it)
+    // (the first speed or key change makes a second copy of the audio for the stretcher: show it)
     void p?.setSpeed(practice.speed).then(() => setMemory(p.memoryBytes()));
   }, [practice.speed, loadedStems]);
+
+  useEffect(() => {
+    const p = playerRef.current;
+    void p?.setTranspose(practice.transpose).then(() => setMemory(p.memoryBytes()));
+  }, [practice.transpose, loadedStems]);
+
+  const setTranspose = useCallback(
+    (n: number) => setPractice((p) => ({ ...p, transpose: Math.max(-6, Math.min(6, n)) })),
+    [setPractice],
+  );
 
   useEffect(() => {
     if (grid) playerRef.current?.setBeats(grid.beats, grid.numbers);
@@ -477,12 +498,14 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
       else if (e.key === "+" || e.key === "=") zoomIn();
       else if (e.key === "-" || e.key === "_") zoomOut();
       else if (e.key === "0") zoomFit();
+      else if (e.key === ",") setTranspose(practice.transpose - 1);
+      else if (e.key === ".") setTranspose(practice.transpose + 1);
       else if (e.key === "[") setSpeed(practice.speed - 0.05);
       else if (e.key === "]") setSpeed(practice.speed + 0.05);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePlay, seek, onExport, setPractice, setLoopPoint, setSpeed, zoomIn, zoomOut, zoomFit, practice.speed, practice.loop, practice.loop_on]);
+  }, [togglePlay, seek, onExport, setPractice, setLoopPoint, setSpeed, setTranspose, zoomIn, zoomOut, zoomFit, practice.speed, practice.transpose, practice.loop, practice.loop_on]);
 
   const update = (stem: string, change: Partial<StemSettings>) =>
     setMixer((m) => ({ ...m, stems: { ...m.stems, [stem]: { ...defaultStemSettings(), ...m.stems[stem], ...change } } }));
@@ -513,6 +536,7 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
         tempo={metre?.tempo ?? null}
         metreLabel={practice.metre && analysis?.metres?.[practice.metre] ? practice.metre : analysis?.metre ?? null}
         onMetre={(m) => setPractice((p) => ({ ...p, metre: m === analysis?.metre ? null : m }))}
+        transpose={practice.transpose}
         analysing={analysing}
         canAnalyse={canAnalyse}
         speed={practice.speed}
@@ -587,6 +611,23 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
           />
           <button className={`small ${practice.speed === 1 ? "ghost" : ""}`} onClick={() => setSpeed(1)} title="Back to 100%">
             {Math.round(practice.speed * 100)}%
+          </button>
+        </div>
+
+        <div className="tgroup" title="Key change in semitones; the key and chords follow (, and . keys)">
+          <span className="muted">Key</span>
+          <button className="small" onClick={() => setTranspose(practice.transpose - 1)} disabled={practice.transpose <= -6}>
+            −
+          </button>
+          <button
+            className={`small ${practice.transpose === 0 ? "ghost" : "accent-btn"}`}
+            onClick={() => setTranspose(0)}
+            title="Back to the original key"
+          >
+            {semitoneLabel(practice.transpose)}
+          </button>
+          <button className="small" onClick={() => setTranspose(practice.transpose + 1)} disabled={practice.transpose >= 6}>
+            +
           </button>
         </div>
 
@@ -776,7 +817,7 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
         <RunDetails run={run} />
         {memory > 0 && <span>Audio in browser memory: {Math.round(memory / 1e6)} MB</span>}
         {latency > 0 && <span title="The display is delayed by this much so it matches what you hear">Output delay: {latency} ms</span>}
-        <span>Space play · Home start · ← → 5 s · drag ruler = loop · L loop · A/B loop points · [ ] speed · C click · + − 0 zoom · E export</span>
+        <span>Space play · Home start · ← → 5 s · drag ruler = loop · L loop · A/B loop points · [ ] speed · , . key · C click · + − 0 zoom · E export</span>
       </footer>
     </>
   );
@@ -787,6 +828,7 @@ function InfoStrip({
   tempo,
   metreLabel,
   onMetre,
+  transpose,
   analysing,
   canAnalyse,
   speed,
@@ -798,6 +840,7 @@ function InfoStrip({
   tempo: Analysis["tempo"];
   metreLabel: string | null;
   onMetre: (label: string) => void;
+  transpose: number;
   analysing: boolean;
   canAnalyse: boolean;
   speed: number;
@@ -865,8 +908,13 @@ function InfoStrip({
       )}
       <div className="info" title={`Found from ${k.source}`}>
         <span className="label">Key</span>
-        <strong>{k.name}</strong>
-        {k.confidence < 0.5 && <span className="muted small-text"> (or {k.alternative})</span>}
+        <strong className={transpose ? "accent" : ""}>{transposeKey(k.name, transpose)}</strong>
+        {transpose !== 0 && (
+          <span className="muted small-text">
+            ({semitoneLabel(transpose)} from {k.name})
+          </span>
+        )}
+        {transpose === 0 && k.confidence < 0.5 && <span className="muted small-text"> (or {k.alternative})</span>}
       </div>
       {nowChord && (
         <div className="info chord-now">

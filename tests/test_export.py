@@ -58,3 +58,40 @@ def test_bad_requests(song):
         export.export(song, "nope", kind="mix")
     with pytest.raises(KeyError):
         export.export_path(song, "../project.json")
+
+
+def _peak_hz(x, sr=44100):
+    spec = np.abs(np.fft.rfft(x * np.hanning(len(x))))
+    return np.argmax(spec) * sr / len(x)
+
+
+def test_key_and_speed_change_in_export(home, tmp_path):
+    import json
+
+    from cbl_stems import library as lib
+    from tests.conftest import SR
+
+    src = tmp_path / "Tone.wav"
+    t = np.arange(SR * 4) / SR
+    tone = (0.3 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+    sf.write(str(src), np.stack([tone, tone], 1), SR)
+    slug = lib.import_file(src, "Tone.wav")
+    run_dir = lib.song_dir(slug) / "stems" / "m"
+    run_dir.mkdir(parents=True)
+    for name in ("vocals", "bass"):
+        sf.write(str(run_dir / f"{name}.flac"), np.stack([tone, tone], 1) * 0.5, SR, subtype="PCM_24")
+    (run_dir / "run.json").write_text(json.dumps({"stems": ["vocals", "bass"], "sample_rate": SR, "gain_db": 0}))
+
+    res = export.export(slug, "m", kind="stems", semitones=2, speed=0.8)
+    assert res["files"][0] == "Tone - vocals (+2 st, 80%).wav"
+    out, _ = sf.read(str(lib.song_dir(slug) / "exports" / res["files"][0]), always_2d=True)
+    assert len(out) == pytest.approx(SR * 4 / 0.8, rel=0.01)                 # 80% speed = 25% longer
+    assert _peak_hz(out[SR: 3 * SR, 0]) == pytest.approx(440 * 2 ** (2 / 12), rel=0.01)
+    other, _ = sf.read(str(lib.song_dir(slug) / "exports" / res["files"][1]), always_2d=True)
+    np.testing.assert_allclose(out, other, atol=1e-3)                        # stems still line up
+
+    res = export.export(slug, "m", kind="mix", semitones=-3)
+    out, _ = sf.read(str(lib.song_dir(slug) / "exports" / res["files"][0]), always_2d=True)
+    assert _peak_hz(out[SR: 3 * SR, 0]) == pytest.approx(440 * 2 ** (-3 / 12), rel=0.01)
+    with pytest.raises(ValueError):
+        export.export(slug, "m", kind="mix", semitones=20)
