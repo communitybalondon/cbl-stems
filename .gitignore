@@ -4,8 +4,8 @@ __pycache__/
 .venv/
 *.egg-info/
 .pytest_cache/
-dist/
-build/
+/dist/
+/build/
 
 # Never commit models or audio
 /data/
@@ -34,3 +34,5 @@ Thumbs.db
 
 # Basic Pitch model: small (2 MB), part of its source, committed on purpose
 !src/cbl_stems/basic_pitch/nmp.onnx
+/build/
+/dist/

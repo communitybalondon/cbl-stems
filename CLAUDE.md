@@ -37,7 +37,7 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 - **UI:** Vite + React + TypeScript (same as CBL Loops). HTML Canvas for waveforms and the piano roll. Web Audio API for playback.
 - **Time-stretch for practice speed:** Signalsmith Stretch (MIT, npm `signalsmith-stretch`, runs in an AudioWorklet). One node with 2 channels per stem. The same library can do pitch-shift later for key change.
 
-## Code map (M5)
+## Code map (M6)
 ```
 src/cbl_stems/
   cli.py          command line: app, info, models, download, separate, analyse, notes, add-model, set-default,
@@ -67,7 +67,12 @@ src/cbl_stems/
   downloads.py    downloads with mirrors, resume and sha256 checks
   audio_io.py     reads any audio (soundfile, ffmpeg fallback), writes 24-bit FLAC
   devices.py      cuda -> mps -> cpu
-  paths.py        data/ inside the app folder (override with CBL_STEMS_HOME)
+  paths.py        data/ inside the app folder (override with CBL_STEMS_HOME / _MODELS / _SETTINGS); ffmpeg; packaged()
+packaging/             the Mac app + Windows installer (M6)
+  launcher.py          what the app runs: first-start setup with uv (progress page), starts/restarts the engine
+  build.py             builds dist/CBL-Stems-<v>-mac.zip and -windows-setup.exe (bundles uv)
+  windows/*.nsi        NSIS: installer + the small "CBL Stems.exe" the shortcuts start
+  assets/, make_icon.py  the icon
 models/registry.yaml   built-in model list
 vendor/msst            submodule, pinned
 tests/                 pytest (no model weights needed)
@@ -76,7 +81,7 @@ ui/                    browser app source (Vite + React + TS); `npm run build` w
                        otherwise; A-B loop; click scheduler (in a Worker tick) on the beat grid
   src/Library.tsx, SeparateDialog.tsx, SongView.tsx, Ruler.tsx (bars + chords), Waveform.tsx, ExportDialog.tsx,
   CifraPanel.tsx (cifra view/editor), PianoRoll.tsx (canvas piano roll), Models.tsx (Models screen + Add a model),
-  music.ts (transposition)
+  Welcome.tsx (packaged app's first start + songs folder), lifecycle.ts (Quit / Restart), music.ts (transposition)
 ```
 
 ### How the app fits together
@@ -89,6 +94,7 @@ ui/                    browser app source (Vite + React + TS); `npm run build` w
   same library in Python (`python-stretch`), all stems in one multichannel pass.
 - Cifra: `lyrics.json` (Whisper words + any pasted lyrics) and `cifra.json` (chords in the ORIGINAL key;
   transpose/capo applied when shown or exported). Edits set `"edited": true`; only Rebuild replaces them.
+- **Packaged app (M6):** the launcher sets `CBL_STEMS_PACKAGED=1` and the folders; the engine then shows the Welcome page (until `welcome_done`), a Quit button, and the songs folder setting. Exit code 3 from `cbl-stems app` = "restart me". The app installs from `uv.lock` with `--frozen`, so **commit an up-to-date uv.lock before building** (build.py checks it).
 - **After changing anything in `ui/`, run `npm run build` and commit `src/cbl_stems/web`** (the owner only does `git pull` + `uv run cbl-stems app`).
 
 ## Model registry
@@ -159,12 +165,12 @@ Download, check, delete and add models, choose the default model, and the device
 - **M3, key change + cifra** (added by the owner, 14 Dec 2026): transpose in the player and in exports; lyrics from the vocals stem (Whisper) or pasted, chords placed above the words, editable, capo, PDF + text. *(Built 14 Dec 2026; see NOTES.md.)*
 - **M4, piano roll:** per-stem transcription, the scrolling piano roll synced to playback, scale highlighting, and MIDI export. *(Built 14 Dec 2026; see NOTES.md.)*
 - **M5, model manager:** registry UI, download/verify/add/delete, per-job model choice, keeping runs from several models for A/B comparison, and HTDemucs support (needs the `demucs` package). *(Built 14 Dec 2026; see NOTES.md.)*
-- **M6, packaging for the team:** a one-click Mac app and Windows installer (the engine runs in the background and the UI opens in the browser), plus first-run model download.
+- **M6, packaging for the team:** a one-click Mac app and Windows installer (the engine runs in the background and the UI opens in the browser), plus first-run model download. *(Built 14 Dec 2026: a small app that installs Python + packages with the bundled uv on first start; see NOTES.md.)*
 
 ### Future (not planned yet)
 - **Better chords:** a trained chord model, since v1 isn't good enough (owner, after M3: "still not happy with the chords, come back to it later"). The notes from M4 (bass line, piano) could also feed the chord finder.
 - **Chained models:** split drums into kick/snare/toms/cymbals, and vocals into lead and backing.
-- **In-browser "team edition":** a page hosted on the church site that runs ONNX-converted models with WebGPU, so there is nothing to install. The trade-off is that each new model needs converting before it works.
+- **In-browser "team edition"** (the owner asked about this during M6; first step would be timing BS-RoFormer SW converted to ONNX in Chrome on his Mac): a page hosted on the church site that runs ONNX-converted models with WebGPU, so there is nothing to install. The trade-off is that each new model needs converting before it works.
 
 ## Working agreements
 - Plan before coding each milestone and confirm the plan with the owner.

@@ -283,7 +283,7 @@ def transcribe_in_subprocess(slug: str, language: str | None, model: str = DEFAU
 
     cmd = [sys.executable, "-m", "cbl_stems.lyrics", slug, language or "", model]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
-                            env={**os.environ, "PYTHONUNBUFFERED": "1"})
+                            env={**os.environ, "PYTHONUNBUFFERED": "1"}, **paths.no_window())
     stderr: list[str] = []
     threading.Thread(target=lambda: stderr.extend(proc.stderr), daemon=True).start()
 

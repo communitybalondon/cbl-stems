@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -11,9 +10,11 @@ import numpy as np
 import soundfile as sf
 import soxr
 
+from . import paths
+
 
 def _read_with_ffmpeg(path: Path) -> tuple[np.ndarray, int]:
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = paths.ffmpeg()
     if not ffmpeg:
         raise RuntimeError(
             f"Can't read {path.name} directly. Install ffmpeg to open this format "
@@ -21,7 +22,7 @@ def _read_with_ffmpeg(path: Path) -> tuple[np.ndarray, int]:
         )
     out = subprocess.run(
         [ffmpeg, "-v", "error", "-i", str(path), "-vn", "-f", "wav", "-acodec", "pcm_f32le", "-"],
-        capture_output=True,
+        capture_output=True, **paths.no_window(),
     )
     if out.returncode != 0:
         raise RuntimeError(f"ffmpeg couldn't read {path.name}: {out.stderr.decode(errors='replace')[:500]}")

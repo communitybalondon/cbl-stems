@@ -1,4 +1,6 @@
-"""App settings chosen in the browser (Models > Settings), saved in <data>/settings.json."""
+"""App settings chosen in the browser (Models > Settings, the Welcome page), saved in
+settings.json (paths.settings_file()). The packaged app's launcher also reads "library"
+from it, to know which songs folder to start with."""
 
 from __future__ import annotations
 
@@ -8,12 +10,14 @@ from pathlib import Path
 from . import paths
 
 DEFAULTS = {
-    "device": "auto",   # auto, cuda, mps or cpu: used for separations unless a job says otherwise
+    "device": "auto",       # auto, cuda, mps or cpu: used for separations unless a job says otherwise
+    "library": "",          # packaged app: the songs folder ("" = Documents/CBL Stems); used after a restart
+    "welcome_done": False,  # packaged app: the Welcome page has been through
 }
 
 
 def _path() -> Path:
-    return paths.app_home() / "settings.json"
+    return paths.settings_file()
 
 
 def load() -> dict:

@@ -11,6 +11,7 @@ import {
   type VerifyResult,
 } from "./api";
 import { JobProgress } from "./SeparateDialog";
+import { SongsFolder } from "./Welcome";
 
 type Props = { info: EngineInfo | null; jobs: Job[]; onInfoChanged: () => void };
 
@@ -114,6 +115,12 @@ export default function Models({ info, jobs, onInfoChanged }: Props) {
           The default for new separations (you can still change it in the Separate dialog). Models are kept in{" "}
           <code>{list?.models_folder ?? "…"}</code>.
         </p>
+        {info?.packaged && (
+          <div className="field">
+            <span>Songs folder</span>
+            <SongsFolder info={info} onSaved={onInfoChanged} />
+          </div>
+        )}
       </section>
 
       {!list && !error && <p className="muted">Reading the models…</p>}

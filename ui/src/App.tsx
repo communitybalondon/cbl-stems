@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type EngineInfo } from "./api";
+import { onLifecycle, quitApp, type Lifecycle } from "./lifecycle";
 import Library from "./Library";
 import Models from "./Models";
 import SongView from "./SongView";
 import { useJobs } from "./useJobs";
+import Welcome from "./Welcome";
 
-// Three screens, chosen by the address: #/ is the library, #/song/<slug> is a song, #/models the models.
+// Screens, chosen by the address: #/ is the library, #/song/<slug> is a song, #/models the models.
+// The packaged app shows the Welcome page first, until it's been through.
 function useRoute(): string {
   const [hash, setHash] = useState(window.location.hash);
   useEffect(() => {
@@ -26,6 +29,26 @@ export default function App() {
     api.info().then(setInfo).catch((e) => setInfoError(String(e.message ?? e)));
   }, []);
   useEffect(loadInfo, [loadInfo]);
+  const [life, setLife] = useState<Lifecycle>("running");
+  useEffect(() => onLifecycle(setLife), []);
+
+  if (life !== "running") {
+    return (
+      <div className="app stopped">
+        <div className="stopped-card">
+          <h1>CBL Stems</h1>
+          {life === "stopping" && <p>Stopping…</p>}
+          {life === "restarting" && <p>Restarting… this page reloads by itself.</p>}
+          {life === "stopped" && (
+            <p>
+              CBL Stems has stopped. To use it again, open it from {navigator.platform.startsWith("Win") ? "the Start menu" : "Applications"}.
+              You can close this tab.
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   const songSlug = route.startsWith("#/song/") ? decodeURIComponent(route.slice("#/song/".length)) : null;
 
@@ -33,17 +56,33 @@ export default function App() {
     <div className="app">
       {!connected && (
         <div className="banner error">
-          Lost contact with the engine. Is <code>uv run cbl-stems app</code> still running? Reconnecting…
+          {info?.packaged ? (
+            <>Lost contact with CBL Stems. Reconnecting… If it was quit, open it again.</>
+          ) : (
+            <>
+              Lost contact with the engine. Is <code>uv run cbl-stems app</code> still running? Reconnecting…
+            </>
+          )}
         </div>
       )}
       {infoError && <div className="banner error">Couldn't read engine info: {infoError}</div>}
-      {info?.restart_needed && (
+      {info?.restart_needed && info.packaged && (
+        <div className="banner error">
+          CBL Stems was updated while it was running.{" "}
+          <button className="small primary" onClick={() => quitApp(true)}>
+            Restart now
+          </button>
+        </div>
+      )}
+      {info?.restart_needed && !info.packaged && (
         <div className="banner error">
           CBL Stems was updated while it was running. In Terminal, stop it (Ctrl+C) and start it again with{" "}
           <code>uv run cbl-stems app</code>, then reload this page. Until then, buttons may do the wrong thing.
         </div>
       )}
-      {songSlug ? (
+      {info?.packaged && !info.settings.welcome_done && route !== "#/models" && !songSlug ? (
+        <Welcome info={info} jobs={jobs} onInfoChanged={loadInfo} />
+      ) : songSlug ? (
         <SongView key={songSlug} slug={songSlug} info={info} jobs={jobs} />
       ) : route === "#/models" ? (
         <Models info={info} jobs={jobs} onInfoChanged={loadInfo} />

@@ -71,12 +71,12 @@ def audio_duration(path: Path) -> float | None:
         return round(info.frames / info.samplerate, 2)
     except Exception:
         pass
-    ffprobe = shutil.which("ffprobe")
+    ffprobe = paths.ffmpeg("ffprobe")
     if ffprobe:
         try:
             out = subprocess.run(
                 [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
-                capture_output=True, text=True, timeout=20,
+                capture_output=True, text=True, timeout=20, **paths.no_window(),
             )
             return round(float(out.stdout.strip()), 2)
         except Exception:

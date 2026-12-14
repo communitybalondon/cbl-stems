@@ -124,10 +124,14 @@ def _ensure_on_path() -> None:
 
 
 def msst_version() -> str:
+    # The packaged app has no git: its build writes the commit into this file.
+    pinned = paths.MSST_DIR / ".cbl-msst-commit"
+    if pinned.is_file():
+        return pinned.read_text().strip()[:7]
     try:
         out = subprocess.run(
             ["git", "-C", str(paths.MSST_DIR), "rev-parse", "--short", "HEAD"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, timeout=5, **paths.no_window(),
         )
         return out.stdout.strip() or "unknown"
     except Exception:

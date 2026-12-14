@@ -26,11 +26,12 @@ from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from . import __version__, export, library
+from . import __version__, export, library, paths
 from .jobs import JobManager
 
 WEB_DIR = Path(__file__).parent / "web"     # the built browser app (committed to git)
 DEFAULT_PORT = 8765
+RESTART_EXIT_CODE = 3  # the packaged app's launcher starts the engine again on this
 
 
 class Strict(BaseModel):
@@ -75,6 +76,12 @@ class DefaultModel(Strict):
 
 class SettingsChange(Strict):
     device: str | None = None
+    library: str | None = None        # packaged app: songs folder, used after a restart
+    welcome_done: bool | None = None
+
+
+class QuitRequest(Strict):
+    restart: bool = False
 
 
 class ExportRequest(Strict):
@@ -167,6 +174,9 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
             "devices": cache["devices"], "auto_device": cache["devices"][0]["id"],
             "default_model": reg.default_id, "models": models, "device_setting": settings.load()["device"],
             "library": str(library.library_dir()),
+            "data_folder": str(paths.app_home()), "models_folder": str(paths.models_dir()),
+            "packaged": paths.packaged(), "settings": settings.load(),
+            "logs_folder": os.environ.get("CBL_STEMS_LOGS", ""),
             "beat_model_installed": beats_checkpoint_installed(),
             "restart_needed": code_fingerprint() != started_fingerprint,
         }
@@ -375,7 +385,32 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
         changes = req.model_dump(exclude_none=True)
         if "device" in changes and changes["device"] not in devices.CHOICES:
             raise HTTPException(400, f"Unknown device '{changes['device']}'")
+        if "library" in changes:
+            if not paths.packaged():
+                raise HTTPException(400, "The songs folder is chosen when starting (CBL_STEMS_HOME) when run from Terminal.")
+            folder = Path(changes["library"].strip()).expanduser()
+            if not folder.is_absolute():
+                raise HTTPException(400, "Give the full path of the folder (e.g. /Users/you/Documents/CBL Stems).")
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                probe = folder / ".cbl-stems-write-test"
+                probe.write_text("ok")
+                probe.unlink()
+            except OSError as e:
+                raise HTTPException(400, f"Can't use that folder: {e}")
+            changes["library"] = str(folder)
         return settings.save(changes)
+
+    # --- quit / restart (the app's Quit button; restart after changing the songs folder) ---
+    @app.post("/api/quit")
+    def quit_app(req: QuitRequest):
+        if req.restart and not paths.packaged():
+            raise HTTPException(400, "Restart only works in the CBL Stems app. In Terminal, press Ctrl+C and start it again.")
+        app.state.exit_code = RESTART_EXIT_CODE if req.restart else 0
+        server = getattr(app.state, "uvicorn_server", None)
+        if server is not None:
+            threading.Timer(0.3, lambda: setattr(server, "should_exit", True)).start()
+        return {"ok": True}
 
     @app.delete("/api/jobs/{job_id}")
     def cancel_job(job_id: int):
@@ -627,14 +662,22 @@ def free_port(preferred: int) -> int:
     raise RuntimeError(f"No free port near {preferred}. Use --port to pick one.")
 
 
-def run(port: int = DEFAULT_PORT, open_browser: bool = True) -> None:
+def run(port: int = DEFAULT_PORT, open_browser: bool = True) -> int:
+    """Serve the app until Ctrl+C or the Quit button. Returns the exit code
+    (RESTART_EXIT_CODE asks the packaged app's launcher to start it again)."""
     import uvicorn
 
     port = free_port(port)
     url = f"http://127.0.0.1:{port}"
-    print(f"CBL Stems {__version__} is running at {url}")
-    print("Keep this window open while you use the app. Press Ctrl+C to stop.")
+    print(f"CBL Stems {__version__} is running at {url}", flush=True)
+    if not paths.packaged():
+        print("Keep this window open while you use the app. Press Ctrl+C to stop.")
     if open_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-    uvicorn.run(create_app(), host="127.0.0.1", port=port, log_level="warning",
-                timeout_graceful_shutdown=2)
+    app = create_app()
+    app.state.exit_code = 0
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning",
+                                           timeout_graceful_shutdown=2))
+    app.state.uvicorn_server = server
+    server.run()
+    return app.state.exit_code

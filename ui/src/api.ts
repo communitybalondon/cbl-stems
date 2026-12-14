@@ -45,7 +45,7 @@ export type UploadedFile = {
   stems?: string[];
   url?: string;
 };
-export type Settings = { device: string };
+export type Settings = { device: string; library: string; welcome_done: boolean };
 
 export type EngineInfo = {
   version: string;
@@ -56,6 +56,11 @@ export type EngineInfo = {
   default_model: string | null;
   models: ModelInfo[];
   device_setting: string; // Models > Settings: the device for separations
+  settings: Settings;
+  packaged: boolean; // started by the Mac app / Windows launcher (Quit button, Welcome page, songs folder)
+  data_folder: string; // where songs live (the library is data_folder/library)
+  models_folder: string;
+  logs_folder: string;
   library: string;
   beat_model_installed: boolean;
   restart_needed: boolean; // the app's files changed since the engine started
@@ -208,6 +213,7 @@ export const api = {
   addModel: (body: object) => call<{ job: number }>("POST", "/api/models", body),
   discardUpload: (token: string) => call<{ ok: boolean }>("DELETE", `/api/models/upload/${enc(token)}`),
   settings: () => call<Settings>("GET", "/api/settings"),
+  quit: (restart = false) => call<{ ok: boolean }>("POST", "/api/quit", { restart }),
   saveSettings: (changes: Partial<Settings>) => call<Settings>("PUT", "/api/settings", changes),
   separate: (slugs: string[], model_id: string, device: string | null, stems: string[] | null) =>
     call<{ added: number[] }>("POST", "/api/jobs", { slugs, model_id, device, stems }),

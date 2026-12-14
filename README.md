@@ -2,9 +2,31 @@
 
 A local, RipX-style stem separator and practice tool for church use. Songs are split into vocals, bass, drums, guitar, piano and other on your own computer, then played back in a mixer in your browser, with the beat grid, BPM, key and chords, loops, slow-down, a click, a cifra and a piano roll.
 
-**Status: M5, model manager.** Import songs, separate them, play the stems with volume/pan/mute/solo, see bars, BPM, key and chords, loop sections, slow them down or change the key, make a cifra (lyrics with chords) as PDF or text, see each stem's notes on a piano roll (and as MIDI), export stems or your own mix, and download, add and compare separation models. The full plan is in [CLAUDE.md](CLAUDE.md), and progress is tracked in [NOTES.md](NOTES.md).
+**Status: M6, packaged as a Mac app and a Windows installer.** Import songs, separate them, play the stems with volume/pan/mute/solo, see bars, BPM, key and chords, loop sections, slow them down or change the key, make a cifra (lyrics with chords) as PDF or text, see each stem's notes on a piano roll (and as MIDI), export stems or your own mix, and download, add and compare separation models. The full plan is in [CLAUDE.md](CLAUDE.md), and progress is tracked in [NOTES.md](NOTES.md).
 
-## Install (once)
+## Install the app (worship team)
+
+Ask Reyffer for the file for your computer. Nothing to type; the first start downloads what it needs.
+
+**Mac** (Apple Silicon: M1 or newer), `CBL-Stems-<version>-mac.zip`:
+1. Double-click the zip, then drag **CBL Stems** into your Applications folder.
+2. Open it. macOS says it can't check the app (it isn't from the App Store). Once only:
+   - macOS 15 (Sequoia) or newer: click Done, open **System Settings > Privacy & Security**, scroll down to "CBL Stems was blocked" and click **Open Anyway**.
+   - Older macOS: right-click (Control-click) the app, choose **Open**, then **Open** again.
+3. Your browser opens and CBL Stems sets itself up: 5–15 minutes the first time (about 1 GB). The Welcome page then helps you download a model.
+
+**Windows** (64-bit), `CBL-Stems-<version>-windows-setup.exe`:
+1. Run it. If Windows says "Windows protected your PC", click **More info**, then **Run anyway** (once).
+2. Next, then Finish (with "Start CBL Stems now" ticked). No administrator rights needed.
+3. The first start downloads about 2.5 GB with an NVIDIA graphics card, 300 MB without (then separating runs on the processor: slower, but it works).
+
+**Using it:** songs are kept in `Documents/CBL Stems` (changeable on the Models screen). To stop CBL Stems press **Quit** at the top of the library: closing the browser tab leaves it running. To open it again, open the app (it just brings the browser back if it's already running).
+
+**Updating:** Mac: replace the app in Applications with the new one. Windows: Quit CBL Stems, run the new installer. Songs and models are kept. The first start after an update takes a few seconds longer.
+
+**Uninstalling:** Mac: delete the app; the setup and models are in `~/Library/Application Support/CBL Stems` (several GB). Windows: Settings > Apps > CBL Stems > Uninstall (it asks whether to delete the setup and models too). Your songs folder is never deleted.
+
+## Install from source (once; for development)
 
 You need **git** and **uv** (uv is a fast Python installer).
 
@@ -79,6 +101,20 @@ The easiest way is the app's **Models** screen (download, or *Add a model…*). 
 
 Models live in `data/models`. The whole `data/` folder is ignored by git. Keep a backup of the ones you rely on, because hosting accounts disappear.
 
+## Making the Mac app and the Windows installer
+
+1. Run the app once (`uv run cbl-stems app`) so `uv.lock` is up to date, and commit it. The installed apps set themselves up from exactly that lock.
+2. Bump `version` in `pyproject.toml` (and `ui/package.json`) for a new release.
+3. Build (on the Mac; the Windows installer needs NSIS: `brew install makensis` once):
+   ```bash
+   uv run python packaging/build.py            # both, into dist/
+   uv run python packaging/build.py --mac      # or just one
+   ```
+   It checks that `uv.lock` matches `pyproject.toml`, downloads the `uv` tool for each platform (checksum checked), and writes `dist/CBL-Stems-<version>-mac.zip` and `dist/CBL-Stems-<version>-windows-setup.exe`. `dist/` and `build/` are ignored by git.
+4. Share the two files (Drive, WhatsApp...). The repo stays private.
+
+How it works: the app contains only `uv`, the code and a launcher (`packaging/launcher.py`). On first start the launcher copies the code to the app's own folder, has uv install Python 3.13 and the packages from `uv.lock` (showing the progress in the browser), then starts the engine with the songs in `Documents/CBL Stems` and the models in the app's folder (`~/Library/Application Support/CBL Stems` or `%LOCALAPPDATA%\CBL Stems`). Logs are in `logs/` there.
+
 ## Working on the browser app (only if you change it)
 
 The app's source is in `ui/` (Vite + React + TypeScript). The built version is committed in `src/cbl_stems/web/`, so you don't need Node to use the app. After changing the UI:
@@ -95,6 +131,7 @@ While developing, `npm run dev` gives live reload at http://localhost:5173 (with
 - `src/cbl_stems/beat_this`: [Beat This!](https://github.com/CPJKU/beat_this) (CPJKU, MIT; code and weights).
 - Speed and key change: [Signalsmith Stretch](https://signalsmith-audio.co.uk/code/stretch/) (MIT), in the browser and via [python-stretch](https://github.com/gregogiudici/python-stretch) (MIT) for exports.
 - Notes: [Basic Pitch](https://github.com/spotify/basic-pitch) (Spotify, Apache 2.0; model included in `src/cbl_stems/basic_pitch`). MIDI: [mido](https://github.com/mido/mido) (MIT).
+- Packaging: [uv](https://github.com/astral-sh/uv) (Astral, MIT/Apache 2.0) inside the app; [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg) (BSD) brings an ffmpeg binary (LGPL/GPL build); the Windows installer is made with [NSIS](https://nsis.sourceforge.io) (zlib).
 - HTDemucs: [Demucs](https://github.com/adefossez/demucs) (Meta, MIT); Open-Unmix's Wiener filter copied in `src/cbl_stems/openunmix_filtering` (MIT).
 - Lyrics: [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (MIT) with OpenAI's Whisper large-v3-turbo weights (MIT). PDF: [ReportLab](https://www.reportlab.com/) (BSD).
 - **Model weights have their own licences** (see `cbl-stems models`). Several are non-commercial only. That's fine for church use, but don't build anything commercial on them.

@@ -1,6 +1,29 @@
 # NOTES
 
-## Where we are: M5 (model manager) built, waiting on the owner's Mac test
+## Where we are: M6 (packaging) built; waiting for the owner's uv.lock, then the first real builds
+
+The owner asked (during M6) why not a browser-only web app: answered (models must be converted to ONNX/WebGPU one by one, which breaks "add any model"; memory/speed unknowns; beats/chords/Whisper/PDF/time-stretch would all need rewriting). Kept as "Future: in-browser team edition", starting with a timing test of BS-RoFormer SW in Chrome if wanted.
+
+### M6 done (14 Dec 2026)
+Owner's choices: private repo, he shares the files himself (no in-app updates); unsigned (one-time "Open Anyway" / "Run anyway"); songs in Documents/CBL Stems; some team PCs are Windows without NVIDIA.
+- **Approach: a small app that sets itself up** (~24 MB Mac zip, ~18 MB Windows installer) rather than a frozen 2–4 GB bundle: it holds `uv` (0.11.32, checksum-checked from its GitHub release), the code and `packaging/launcher.py`.
+- **Launcher** (stdlib only, run by the bundled uv with uv's own Python 3.13): single instance (opens the browser if already running); first start or new build: copies the code to `<support>/app`, `uv sync --frozen --no-dev` into `<support>/env`, progress page in the browser (steps, uv's last lines, time so far, Try again on failure); starts the engine with `CBL_STEMS_HOME` (songs), `CBL_STEMS_MODELS`, `CBL_STEMS_SETTINGS`, `CBL_STEMS_PACKAGED=1`; restarts it on exit code 3; if it crashes, a page with the end of the log and Try again. `<support>` = `~/Library/Application Support/CBL Stems` / `%LOCALAPPDATA%\CBL Stems`.
+- **Windows without NVIDIA:** `uv sync --no-install-package torch`, then PyPI's CPU build of the same torch version as the lock (~200 MB instead of 2.5 GB). Detected with nvidia-smi; part of the setup stamp.
+- **Mac app:** `CBL Stems.app` with a bash start script, `LSUIElement` (no Dock icon: a script can't answer the Dock's Quit), clears the quarantine mark from its own files after the first approved open, notification while setting up. **Windows:** NSIS per-user installer (no admin) into `%LOCALAPPDATA%\Programs\CBL Stems`, Start menu + desktop shortcuts to a tiny NSIS `CBL Stems.exe` that starts uv with no console window; uninstaller asks whether to delete the setup + models; songs never deleted. Helper processes (lyrics, ffmpeg) start with `CREATE_NO_WINDOW`.
+- **In the app:** Welcome page on first start (songs folder, download BS-RoFormer SW or HTDemucs 6, how it works); **Quit** button in the library; songs folder on the Models screen (applies after **Restart now**: `/api/quit {restart: true}` → exit code 3); "updated while running" banner offers Restart now.
+- **ffmpeg:** `imageio-ffmpeg` dependency gives an ffmpeg binary, so MP3/M4A/video import needs nothing installed (`paths.ffmpeg()`).
+- **Build:** `packaging/build.py` (Mac zip + Windows installer into `dist/`; checks uv.lock matches pyproject.toml). Icon: `packaging/make_icon.py` → `packaging/assets/`.
+- **Tested in Claude's Linux workspace** (the launcher is the same Python on every platform): fresh setup from the real uv.lock in about 2 minutes (3 GB of PyTorch here); an update (new build) re-syncs in under a second; Welcome page → change songs folder → restart (7 s) → Start → Quit (engine and launcher stop, page says so); engine killed → problem page → Try again brings it back. **Not testable here:** the Mac app itself (Gatekeeper, the start script) and anything on Windows (installer, shortcuts, CUDA vs CPU choice): those are the owner's tests.
+- **uv.lock needs the owner's run** (new dependency imageio-ffmpeg; Claude's workspace can't lock: the PyTorch index is blocked). Build after that lock is pushed.
+
+### Owner's checklist for M6
+1. Ctrl+C, `uv run cbl-stems app` (adds imageio-ffmpeg to uv.lock); commit + push uv.lock.
+2. Build: `brew install makensis` once, then `uv run python packaging/build.py` (or ask Claude to build and drop the files in `dist/`).
+3. **Mac:** unzip, drag to Applications, open (Open Anyway once). Time the first setup; go through the Welcome page; separate a song; Quit; open again (should be quick). Your own `uv run` setup is separate and keeps working.
+4. **Windows (RTX 2080 PC):** run the installer; time the first setup (CUDA PyTorch); separate a song (and fill in the M0 Windows timings below). If you can, also try a PC without NVIDIA.
+5. Give the files to one team member and watch them install it without help.
+
+## M5 (model manager): built, owner's Mac test pending
 
 M4 tested on the Mac: bass and vocal lines sit where they're played; guitar/piano a bit cluttered but useful; MIDI into Reaper works. Vertical zoom added after that test.
 
@@ -117,8 +140,8 @@ Milestones renumbered: M3 = key change + cifra (owner's request), M4 = piano rol
 4. Chords: how close are they? Note the wrong ones (a chord sheet for comparison helps).
 5. Key check: a few songs with known keys, `uv run --with essentia cbl-stems analyse "song" --compare-key`, so we keep the most accurate method.
 
-### Next: M6 (packaging for the team)
-A one-click Mac app and Windows installer, first-run model download. Plan it with the owner first. (Also waiting: better chords.)
+### Next
+All planned milestones are built. Waiting: the owner's tests of M5 and M6; better chords; maybe the browser "team edition" test.
 
 ---
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { api, formatDuration, type EngineInfo, type Job, type Song } from "./api";
 import SeparateDialog, { JobProgress } from "./SeparateDialog";
 import { activeJob } from "./useJobs";
+import { quitApp } from "./lifecycle";
 
 const ACCEPT = ".wav,.flac,.mp3,.m4a,.aac,.aif,.aiff,.ogg,.opus,.wma,.mp4,.mov,.m4v,.mkv,.webm,.avi";
 
@@ -85,6 +86,11 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
         <a className="button small" href="#/models" title="Download, add and choose separation models">
           Models
         </a>
+        {info?.packaged && (
+          <button className="small" onClick={() => quitApp()} title="Stop CBL Stems (closing the tab leaves it running)">
+            Quit
+          </button>
+        )}
         {info && <span className="muted small-text">v{info.version}</span>}
       </header>
 

@@ -202,8 +202,7 @@ def cmd_add_model(args) -> int:
 def cmd_app(args) -> int:
     from . import server
 
-    server.run(port=args.port, open_browser=not args.no_browser)
-    return 0
+    return server.run(port=args.port, open_browser=not args.no_browser)
 
 
 def cmd_verify(args) -> int:
