@@ -1,6 +1,8 @@
 # NOTES
 
-## Where we are: M1 (player) built, waiting on the owner's Mac test
+## Where we are: M1 (player) done and tested on the Mac; M2 in progress
+
+**Mac test (14 Dec 2026):** playback stays in sync, no glitches, solo/mute work, exported FLACs read fine in Reaper.
 
 ### M1 done (14 Dec 2026)
 - `uv run cbl-stems app` starts the engine (FastAPI on 127.0.0.1:8765, or the next free port) and opens the browser.
