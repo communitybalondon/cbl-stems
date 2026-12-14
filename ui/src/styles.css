@@ -223,11 +223,15 @@ button.accent-btn { background: var(--accent); border-color: var(--accent); colo
 .cifra-inst { color: var(--accent); font-weight: 700; font-size: 14px; margin: 8px 0; }
 .cifra-line { display: flex; flex-wrap: wrap; align-items: flex-end; padding: 2px 6px; border-radius: 6px; margin: 2px 0; }
 .cifra-line.now { background: rgba(245, 185, 66, 0.12); }
-.cw { display: inline-flex; flex-direction: column; margin-right: 0.3em; cursor: pointer; }
+.cw { display: inline-flex; align-items: flex-end; margin-right: 0.3em; cursor: pointer; }
+.cp { display: inline-flex; flex-direction: column; }
+.cifra-warn { margin: 4px 0 8px; }
+.cifra-body.editing .cifra-line { cursor: pointer; }
+.cifra-body.editing .cifra-line:hover { outline: 1px dashed var(--accent); }
 .cc { color: var(--accent); font-weight: 700; font-size: 13.5px; min-height: 1.2em; white-space: nowrap; padding-right: 0.4em; }
 .cifra-line.no-chords .cc { min-height: 0; }
-.ct { white-space: pre; }
-.cifra-body.editing .cw:hover { background: rgba(245, 185, 66, 0.15); border-radius: 4px; }
+.ct { white-space: pre; min-height: 1.25em; }
+
 .cifra-body.editing .cifra-inst { cursor: pointer; }
 .modal.wide { width: min(760px, 94vw); }
 textarea { width: 100%; font: inherit; font-size: 14px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; resize: vertical; }

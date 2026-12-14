@@ -14,6 +14,17 @@ Milestones renumbered: M3 = key change + cifra (owner's request), M4 = piano rol
 - **Cifra panel** under the lanes: Find lyrics (language: detect / pt / en / es), Paste lyrics, follows playback (current line highlighted, scrolls), click a word to play from there; Edit chords mode (click a word or interlude, type chords as shown: they're stored in the original key); Capo 0–7 (shows the chord shapes); Copy text; PDF; Rebuild (asks first if edited).
 - New dependencies: python-stretch, faster-whisper, reportlab. **uv.lock needs updating on the Mac** (the first `uv run` does it; commit it).
 
+### M3 first test (14 Dec 2026) and fixes
+- Owner: works mostly well. Whisper "did an ok job" (Cantai, pt, large-v3-turbo). Pasting lyrics from Google worked badly, "Rebuild" seemed to do nothing, and chords didn't sit over the right words.
+- Cause 1: the Google lyrics were a **different version** from the recording (only 28% of the words are sung). Unmatched words get guessed times, so chords piled up. "Rebuild" rebuilt from the same pasted text.
+- Cause 2: chords were placed at the start of a word; in "a-CO-lhe" the F is on "co", so it looked early.
+- Fixes:
+  - **Chords sit on the syllable** where they're played: rough pt/en syllable split (`cifra.syllable_starts`) + syllable start times from the vocal onsets in the vocals stem (`syllable_times`). Chords inside words are stored as `{"c": name, "i": index}` (old plain names still read).
+  - **Whisper lines split into phrases** (commas, pauses, ≤9 words; a lone held word joins the next line).
+  - **Lyrics… starts from what was heard** (split into lines), so the usual job is correcting a few words; **"Start from what was heard"** drops pasted lyrics. A **warning** shows when under 70% of pasted words are found in the singing.
+  - **Edit chords** now edits a whole line ChordPro-style (`Can[C]tai que o Sal[G]vador`), words included; words keep their times if unchanged, otherwise the line's time is shared out. Chords typed in the shown key/capo are stored in the original key (server side).
+  - "Rebuild" is now **"Reset chords"** (detected chords on the current lyrics; asks first if edited).
+
 ### Owner's checklist for M3 (on the Mac)
 1. Ctrl+C, `uv run cbl-stems app` (installs the new packages, updates uv.lock).
 2. Key: play a song, press . and , : does it sound right and stay in sync? Any artefacts on vocals?

@@ -39,6 +39,10 @@ def make_blocks():
     ]
 
 
+def names(word):
+    return [c["c"] for c in cifra.chords_of(word)]
+
+
 def test_chords_go_on_the_right_words_and_interludes():
     changes = [(0.0, "G"), (4.0, "C"), (9.0, "D"), (11.0, "G"), (12.2, "D"), (19.5, "C"), (30.0, "G")]
     out = cifra.place_chords(make_blocks(), changes)
@@ -46,10 +50,10 @@ def test_chords_go_on_the_right_words_and_interludes():
     assert kinds == ["section", "instrumental", "line", "line", "instrumental"]
     assert out[1]["chords"] == ["G", "C"]           # intro, before the 1.2 s pickup window
     line1 = out[2]["words"]
-    assert line1[0]["chords"] == ["D"]              # 9.0 is within the pickup before 10.0
-    assert line1[2]["chords"] == ["G"]              # 11.0 -> 'noite' at 11.0
-    assert line1[4]["chords"] == ["D"]              # 12.2 -> 'paz' at 12.0 (chord slightly late is fine)
-    assert out[3]["words"][0]["chords"] == ["C"]    # 19.5 -> first word of line 2
+    assert names(line1[0]) == ["D"]              # 9.0 is within the pickup before 10.0
+    assert names(line1[2]) == ["G"]              # 11.0 -> 'noite' at 11.0
+    assert names(line1[4]) == ["D"]              # 12.2 -> 'paz' at 12.0 (chord slightly late is fine)
+    assert names(out[3]["words"][0]) == ["C"]    # 19.5 -> first word of line 2
     assert out[4]["chords"] == ["G"]                # after the last line
 
 
@@ -99,7 +103,7 @@ def test_cifra_api(home, tmp_path):
         assert jobs.wait_idle()
         got = c.get(f"/api/songs/{slug}/cifra").json()
         blocks = got["cifra"]["blocks"]
-        assert [w["chords"] for w in blocks[0]["words"]][:1] == [["G"]]
+        assert names(blocks[0]["words"][0]) == ["G"]
         # lyrics pasted earlier are used: two lines
         r = c.post(f"/api/songs/{slug}/cifra/rebuild").json()
         assert [b["type"] for b in r["blocks"]] == ["line", "line"]
@@ -119,3 +123,37 @@ def test_lyrics_subprocess_reports_errors_and_progress(home, tmp_path, monkeypat
     slug = library.import_file(write_wav(tmp_path / "Song.wav"), "Song.wav")
     with pytest.raises(RuntimeError, match="Separate the song first"):
         lyrics.transcribe_in_subprocess(slug, None, log=lambda t: None)
+
+
+def test_syllables_and_chords_inside_words():
+    assert cifra.syllable_starts("acolhe") == [0, 1, 3]
+    assert cifra.syllable_starts("Salvador") == [0, 3, 5]
+    assert cifra.syllable_starts("que") == [0]
+    word = {"text": "acolhe", "start": 14.0, "end": 15.6, "syl": [14.0, 14.4, 15.0]}
+    line = [{"type": "line", "words": [word, {"text": "a", "start": 15.7, "end": 16.0}]}]
+    out = cifra.place_chords(line, [(14.0, "C"), (14.45, "F"), (15.7, "G")])
+    assert out[0]["words"][0]["chords"] == [{"c": "C", "i": 0}, {"c": "F", "i": 1}]
+    chords, words = cifra._text_pair(out[0]["words"], lambda c: c)
+    assert words.startswith("acolhe") and chords.index("F") == 2   # pushed one space after "C", still over "co"
+
+
+def test_chordpro_round_trip_and_retiming():
+    line = {"type": "line", "words": [
+        {"text": "Cantai", "start": 7.5, "end": 9.2, "chords": [{"c": "C", "i": 0}]},
+        {"text": "Salvador", "start": 9.6, "end": 11.0, "chords": [{"c": "G", "i": 3}]}]}
+    text = cifra.to_chordpro(line)
+    assert text == "[C]Cantai Sal[G]vador"
+    same = cifra.from_chordpro("[C]Cantai Sal[F]vador [G]", line)
+    assert same["words"][0]["start"] == 7.5 and same["words"][1]["chords"][0] == {"c": "F", "i": 3}
+    assert same["words"][1]["chords"][-1] == {"c": "G", "i": len("Salvador")}   # a chord on its own: after the word
+    fixed = cifra.from_chordpro("[C]Cantai o grande Sal[G]vador", line)
+    assert [w["text"] for w in fixed["words"]] == ["Cantai", "o", "grande", "Salvador"]
+    assert fixed["words"][0]["start"] == 7.5 and fixed["words"][-1]["end"] <= 11.0
+
+
+def test_heard_text_lines_and_mismatch_ratio():
+    lyr = {"words": sung("Cantai que o Salvador chegou, acolhe a terra ao rei, ó vós nações", 1.0, 0.4),
+           "lines": [{"first": 0, "last": 12}]}
+    assert lyrics.heard_text(lyr).splitlines() == ["Cantai que o Salvador chegou", "acolhe a terra ao rei", "ó vós nações"]
+    aligned = lyrics.align(lyrics.parse_pasted("Joy to the world\nCantai que o Salvador"), lyr["words"])
+    assert lyrics.match_ratio(aligned) == pytest.approx(4 / 8)

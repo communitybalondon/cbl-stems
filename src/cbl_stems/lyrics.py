@@ -210,8 +210,15 @@ def align(pasted: list[dict], sung: list[dict]) -> list[dict]:
     return out
 
 
+MAX_LINE_WORDS = 9
+
+
 def whisper_lines(lyr: dict) -> list[dict]:
-    """Whisper's own lines (one per sung phrase), when no lyrics were pasted."""
+    """Whisper's words as cifra lines: one per sung phrase.
+
+    Whisper's own segments can be 20 seconds long, so they're split again at
+    commas/full stops, at pauses, and when they get long.
+    """
     words = lyr.get("words", [])
     blocks: list[dict] = []
     prev_end = None
@@ -221,9 +228,43 @@ def whisper_lines(lyr: dict) -> list[dict]:
             continue
         if prev_end is not None and ws[0]["start"] - prev_end > 4.0:
             blocks.append({"type": "break"})  # a long gap: new verse/section
-        blocks.append({"type": "line", "words": [dict(w) for w in ws]})
+        line: list[dict] = []
+        for k, w in enumerate(ws):
+            line.append(dict(w))
+            nxt = ws[k + 1] if k + 1 < len(ws) else None
+            pause = nxt is not None and nxt["start"] - w["end"] > 0.6
+            punct = w["text"].rstrip()[-1:] in ",.;!?"
+            # (very short lines like "Ó" or "Nos" read badly: they stay with their phrase)
+            if nxt is None or ((pause or punct) and len(line) >= 3) or len(line) >= MAX_LINE_WORDS \
+                    or (pause and nxt["start"] - w["end"] > 2.0):
+                blocks.append({"type": "line", "words": line})
+                line = []
         prev_end = ws[-1]["end"]
-    return blocks
+    # A single word on its own line (a long held "Nos..." before "rendemos a Jesus") joins the next line.
+    merged: list[dict] = []
+    for b in blocks:
+        if merged and b["type"] == "line" and merged[-1]["type"] == "line" and len(merged[-1]["words"]) == 1 \
+                and len(b["words"]) < MAX_LINE_WORDS:
+            b = {"type": "line", "words": merged.pop()["words"] + b["words"]}
+        merged.append(b)
+    return merged
+
+
+def heard_text(lyr: dict) -> str:
+    """What Whisper heard, laid out in lines: the starting point for correcting the lyrics."""
+    out = []
+    for b in whisper_lines(lyr):
+        if b["type"] == "break":
+            out.append("")
+        else:
+            out.append(" ".join(w["text"] for w in b["words"]).rstrip(",;"))
+    return "\n".join(out).strip()
+
+
+def match_ratio(blocks: list[dict]) -> float | None:
+    """Share of pasted words that were found in the singing (None when nothing was pasted)."""
+    flags = [w.get("matched") for b in blocks if b["type"] == "line" for w in b["words"] if "matched" in w]
+    return round(sum(flags) / len(flags), 2) if flags else None
 
 
 # --- running in a separate process -------------------------------------------------------------

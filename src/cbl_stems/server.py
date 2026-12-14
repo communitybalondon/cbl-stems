@@ -68,6 +68,12 @@ class CifraSave(Strict):
     blocks: list[dict]
 
 
+class LineEdit(Strict):
+    chordpro: str        # e.g. "Can[C]tai que o Sal[G]vador", chords as shown on screen
+    transpose: int = 0   # what the screen was showing (so the chords can be stored in the original key)
+    capo: int = 0
+
+
 class RevealRequest(Strict):
     file: str
 
@@ -261,12 +267,14 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
             "has_words": bool(lyr.get("words")),
             "language": lyr.get("language"),
             "pasted_text": lyr.get("pasted_text", ""),
+            "heard_text": ly.heard_text(lyr) if lyr.get("words") else "",
             "model_installed": (ly.model_dir() / "model.bin").is_file(),
         }
 
     @app.post("/api/songs/{slug}/lyrics")
     def paste_lyrics(slug: str, req: LyricsRequest):
-        """Save lyrics typed/pasted by the user; if the sung words are known, rebuild the cifra now."""
+        """Save lyrics typed/pasted by the user (empty = go back to what was heard);
+        if the sung words are known, rebuild the cifra now."""
         from . import cifra as cf
         from . import lyrics as ly
 
@@ -275,7 +283,10 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
         except KeyError as e:
             raise _not_found(e)
         lyr = ly.read(slug) or {"version": 1, "words": [], "lines": []}
-        lyr["pasted_text"] = req.text.strip()
+        if req.text.strip():
+            lyr["pasted_text"] = req.text.strip()
+        else:
+            lyr.pop("pasted_text", None)
         ly.write(slug, lyr)
         if lyr.get("words"):
             return {"cifra": cf.build(slug), "needs_transcription": False}
@@ -289,6 +300,27 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
         if not current:
             raise HTTPException(404, "No cifra for this song yet.")
         current["blocks"] = req.blocks
+        current["edited"] = True
+        cf.save(slug, current)
+        return current
+
+    @app.put("/api/songs/{slug}/cifra/line/{index}")
+    def edit_line(slug: str, index: int, req: LineEdit):
+        """Replace one lyric line (words and chords), typed ChordPro-style."""
+        from . import cifra as cf
+        from . import music
+
+        current = _cifra_or_404(slug)
+        blocks = current["blocks"]
+        if not 0 <= index < len(blocks) or blocks[index]["type"] != "line":
+            raise HTTPException(400, "That isn't a lyric line.")
+        shift = req.transpose - req.capo
+        flats = music.uses_flats(current.get("key"))
+        new = cf.from_chordpro(req.chordpro, blocks[index], unname=lambda c: music.transpose_chord(c, -shift, flats))
+        if not new["words"]:
+            blocks.pop(index)
+        else:
+            blocks[index] = new
         current["edited"] = True
         cf.save(slug, current)
         return current

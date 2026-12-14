@@ -4,7 +4,8 @@ import { semitoneLabel, transposeChord, transposeKey, usesFlats } from "./music"
 import { JobProgress } from "./SeparateDialog";
 
 // --- types (cifra.json) ----------------------------------------------------------------
-type Word = { text: string; start: number; end: number; chords?: string[] };
+type ChordAt = { c: string; i: number }; // chord name, index in the word where it's played
+type Word = { text: string; start: number; end: number; chords?: (string | ChordAt)[] };
 type Block =
   | { type: "section"; text: string }
   | { type: "break" }
@@ -16,10 +17,51 @@ export type Cifra = {
   bpm: number | null;
   time_signature: string | null;
   lyrics_source: "pasted" | "whisper";
+  match: number | null; // share of pasted words found in the singing
   edited: boolean;
   blocks: Block[];
 };
-type CifraInfo = { cifra: Cifra | null; has_words: boolean; language: string | null; pasted_text: string; model_installed: boolean };
+type CifraInfo = {
+  cifra: Cifra | null;
+  has_words: boolean;
+  language: string | null;
+  pasted_text: string;
+  heard_text: string;
+  model_installed: boolean;
+};
+
+function chordsOf(w: Word): ChordAt[] {
+  return (w.chords ?? []).map((c) => (typeof c === "string" ? { c, i: 0 } : c)).sort((a, b) => a.i - b.i);
+}
+
+/** A word cut into pieces, each with the chord played at its start (or none). */
+function pieces(w: Word): { chord: string | null; text: string }[] {
+  const chs = chordsOf(w);
+  if (!chs.length) return [{ chord: null, text: w.text }];
+  const out: { chord: string | null; text: string }[] = [];
+  if (chs[0].i > 0) out.push({ chord: null, text: w.text.slice(0, chs[0].i) });
+  chs.forEach((ch, k) => {
+    const end = k + 1 < chs.length ? chs[k + 1].i : w.text.length;
+    out.push({ chord: ch.c, text: w.text.slice(Math.min(ch.i, w.text.length), Math.max(end, ch.i)) });
+  });
+  return out;
+}
+
+/** The line written ChordPro-style, chords as shown: "Can[C]tai que o Sal[G]vador". */
+function toChordPro(words: Word[], show: (c: string) => string): string {
+  return words
+    .map((w) => {
+      let out = "";
+      let last = 0;
+      for (const ch of chordsOf(w)) {
+        const i = Math.min(ch.i, w.text.length);
+        out += w.text.slice(last, i) + `[${show(ch.c)}]`;
+        last = i;
+      }
+      return out + w.text.slice(last);
+    })
+    .join(" ");
+}
 
 const LANGUAGES = [
   ["", "Detect language"],
@@ -100,24 +142,30 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
   }
 
   async function rebuild() {
-    if (cifra?.edited && !confirm("Rebuild from the audio? Your chord corrections will be lost.")) return;
+    if (cifra?.edited && !confirm("Put the detected chords back? Your chord corrections will be lost.")) return;
     const r = await fetch(`/api/songs/${encodeURIComponent(slug)}/cifra/rebuild`, { method: "POST" });
     if (r.ok) load();
     else setError((await r.json()).detail);
   }
 
-  function editWord(bi: number, wi: number) {
+  async function editLine(bi: number) {
     if (!cifra) return;
     const block = cifra.blocks[bi] as Extract<Block, { type: "line" }>;
-    const word = block.words[wi];
-    const current = (word.chords ?? []).map(show).join(" ");
-    const typed = prompt(`Chord(s) over "${word.text}" (empty = none):`, current);
-    if (typed === null) return;
-    const chords = typed.split(/\s+/).filter(Boolean).map(unshow);
-    const blocks = cifra.blocks.map((b, i) =>
-      i !== bi ? b : { ...block, words: block.words.map((w, k) => (k === wi ? { ...w, chords } : w)) },
+    const typed = prompt(
+      "Edit the line. Put each chord in [brackets] just before the syllable where it's played, e.g.  Can[C]tai que o Sal[G]vador\n" +
+        "You can fix the words too. Empty = remove the line.",
+      toChordPro(block.words, show),
     );
-    void save(blocks);
+    if (typed === null) return;
+    const r = await fetch(`/api/songs/${encodeURIComponent(slug)}/cifra/line/${bi}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chordpro: typed, transpose, capo }),
+    });
+    if (r.ok) {
+      const updated = (await r.json()) as Cifra;
+      setInfo((i) => (i ? { ...i, cifra: updated } : i));
+    } else setError("Couldn't save the change.");
   }
 
   function editInstrumental(bi: number) {
@@ -183,7 +231,7 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
                 ))}
               </select>
             </label>
-            <button className={`small ${editMode ? "accent-btn" : ""}`} onClick={() => setEditMode((m) => !m)} title="Click words and interludes to change their chords">
+            <button className={`small ${editMode ? "accent-btn" : ""}`} onClick={() => setEditMode((m) => !m)} title="Click a line or an interlude to change its chords (and words)">
               {editMode ? "Done editing" : "Edit chords"}
             </button>
             <button className="small" onClick={() => setPasteOpen(true)}>
@@ -195,8 +243,8 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
             <a className="button small" href={`/api/songs/${encodeURIComponent(slug)}/cifra.pdf?${query}`} target="_blank" rel="noreferrer">
               PDF
             </a>
-            <button className="small ghost" onClick={rebuild} disabled={!info.has_words || !!lyricsJob} title="Make the cifra again from the lyrics and the detected chords">
-              Rebuild
+            <button className="small ghost" onClick={rebuild} disabled={!info.has_words || !!lyricsJob} title="Start over: the detected chords on the current lyrics (your chord edits are dropped)">
+              Reset chords
             </button>
           </>
         )}
@@ -204,6 +252,12 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
 
       {lyricsJob && <JobProgress job={lyricsJob} showTitle={false} />}
       {failed && !lyricsJob && <div className="error-text">Finding lyrics failed: {failed.error}</div>}
+      {cifra?.lyrics_source === "pasted" && cifra.match != null && cifra.match < 0.7 && (
+        <div className="warning small-text cifra-warn">
+          Only {Math.round(cifra.match * 100)}% of your lyrics were found in the singing: they may be a different version, so the
+          chords can land in the wrong places. Try <b>Lyrics…</b> → <b>Start from what was heard</b> and correct that instead.
+        </div>
+      )}
       {error && <div className="error-text">{error}</div>}
 
       {!cifra && !lyricsJob && (
@@ -242,16 +296,26 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
               );
             const hasChords = b.words.some((w) => w.chords?.length);
             return (
-              <div key={bi} data-block={bi} className={`cifra-line ${bi === currentLine ? "now" : ""} ${hasChords ? "" : "no-chords"}`}>
+              <div
+                key={bi}
+                data-block={bi}
+                className={`cifra-line ${bi === currentLine ? "now" : ""} ${hasChords ? "" : "no-chords"}`}
+                onClick={() => editMode && editLine(bi)}
+                title={editMode ? "Edit this line's chords and words" : undefined}
+              >
                 {b.words.map((w, wi) => (
                   <span
                     key={wi}
                     className="cw"
-                    onClick={() => (editMode ? editWord(bi, wi) : onSeek(Math.max(0, w.start - offset - 0.5)))}
-                    title={editMode ? "Change the chord here" : "Play from here"}
+                    onClick={() => !editMode && onSeek(Math.max(0, w.start - offset - 0.5))}
+                    title={editMode ? undefined : "Play from here"}
                   >
-                    <span className="cc">{(w.chords ?? []).map(show).join(" ")}</span>
-                    <span className="ct">{w.text}</span>
+                    {pieces(w).map((p, pi) => (
+                      <span key={pi} className="cp">
+                        <span className="cc">{p.chord ? show(p.chord) : ""}</span>
+                        <span className="ct">{p.text}</span>
+                      </span>
+                    ))}
                   </span>
                 ))}
               </div>
@@ -263,7 +327,8 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
       {pasteOpen && (
         <PasteDialog
           slug={slug}
-          initial={info.pasted_text}
+          pasted={info.pasted_text}
+          heard={info.heard_text}
           onClose={() => setPasteOpen(false)}
           onSaved={(needsTranscription) => {
             setPasteOpen(false);
@@ -278,22 +343,25 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
 
 function PasteDialog({
   slug,
-  initial,
+  pasted,
+  heard,
   onClose,
   onSaved,
 }: {
   slug: string;
-  initial: string;
+  pasted: string;
+  heard: string;
   onClose: () => void;
   onSaved: (needsTranscription: boolean) => void;
 }) {
-  const [text, setText] = useState(initial);
+  // Start from your own lyrics if you pasted some, otherwise from what was heard (easiest to correct).
+  const [text, setText] = useState(pasted || heard);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  async function save() {
+  async function save(value = text) {
     setBusy(true);
     try {
-      const r = await api.pasteLyrics(slug, text);
+      const r = await api.pasteLyrics(slug, value);
       onSaved(r.needs_transcription);
     } catch (e) {
       setError(String((e as Error).message));
@@ -305,15 +373,26 @@ function PasteDialog({
       <div className="modal wide" role="dialog" aria-label="Lyrics">
         <h2>Lyrics</h2>
         <p className="hint">
-          Paste the lyrics as they are sung, one line per line, with repeats written out. Lines like <code>[Refrão]</code>{" "}
-          become section headings; a blank line starts a new verse. The app still listens to the vocals to find when each word
-          is sung, and puts the chords above.
+          Correct the words and the line breaks{heard ? " of what was heard" : ""}, or paste your own, <b>as they're sung in this
+          recording</b> (repeats written out: another version's lyrics won't line up). Lines like <code>[Refrão]</code> become
+          headings; a blank line starts a new verse. Timings still come from listening to the vocals.
         </p>
         <textarea value={text} onChange={(e) => setText(e.target.value)} rows={16} placeholder={"[Verso 1]\nNoite feliz, noite de paz\n…"} />
         {error && <p className="error-text">{error}</p>}
         <div className="buttons">
+          {heard && (
+            <button
+              className="ghost"
+              disabled={busy}
+              onClick={() => (pasted ? save("") : setText(heard))}
+              title="Forget your own lyrics and go back to what Whisper heard"
+            >
+              Start from what was heard
+            </button>
+          )}
+          <div className="spacer" />
           <button onClick={onClose}>Cancel</button>
-          <button className="primary" disabled={busy || !text.trim()} onClick={save}>
+          <button className="primary" disabled={busy || !text.trim()} onClick={() => save()}>
             {busy ? "Saving…" : "Use these lyrics"}
           </button>
         </div>

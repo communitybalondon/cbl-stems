@@ -42,8 +42,93 @@ def _chord_at(changes: list[tuple[float, str]], t: float) -> str | None:
     return current
 
 
+# --- syllables: chords go above the syllable sung when they change ------------------------
+_VOWELS = set("aeiouyáéíóúâêôãõàèìòùäëïöüAEIOUYÁÉÍÓÚÂÊÔÃÕÀÈÌÒÙÄËÏÖÜ")
+_ONSET_PAIRS = {"lh", "nh", "ch", "qu", "gu", "br", "cr", "dr", "fr", "gr", "pr", "tr", "vr", "bl", "cl",
+                "fl", "gl", "pl", "th", "sh", "ph", "wh"}
+
+
+def syllable_starts(word: str) -> list[int]:
+    """Rough start index of each syllable (Portuguese/English): 'acolhe' -> [0, 1, 3] (a|co|lhe)."""
+    letters = [i for i, ch in enumerate(word) if ch.isalpha()]
+    if not letters:
+        return [0]
+    starts = [letters[0]]
+    i = letters[0]
+    seen_vowel = False
+    while i < len(word):
+        if word[i] in _VOWELS:
+            if seen_vowel and i > 0 and word[i - 1] not in _VOWELS:
+                # a new vowel group after consonants: the syllable starts at the consonant(s) before it
+                cut = i - 1
+                if i >= 2 and word[i - 2:i].lower() in _ONSET_PAIRS and word[i - 3:i - 2] not in ("",) and cut - 1 > starts[-1]:
+                    cut = i - 2
+                if cut > starts[-1]:
+                    starts.append(cut)
+            seen_vowel = True
+            while i + 1 < len(word) and word[i + 1] in _VOWELS:  # diphthongs stay together
+                i += 1
+        i += 1
+    return starts
+
+
+def syllable_times(word: dict, onsets) -> list[float]:
+    """When each syllable of a word starts. Whisper only knows the word's start and end, so the
+    syllable attacks heard in the vocals stem (onsets) are used where they fit; otherwise the
+    word's time is shared out (the last syllable, usually the held one, gets a double share)."""
+    import numpy as np
+
+    n = len(syllable_starts(word["text"]))
+    start, end = word["start"], max(word["end"], word["start"] + 1e-3)
+    weights = [1.0] * n
+    if n > 1 and end - start > 0.7:
+        weights[-1] = 2.0
+    total = sum(weights)
+    expected = [start + (end - start) * sum(weights[:k]) / total for k in range(n)]
+    if n == 1 or onsets is None or len(onsets) == 0:
+        return [round(t, 3) for t in expected]
+    times = [start]
+    inside = [float(o) for o in onsets if start + 0.08 < o < end - 0.05]
+    window = (end - start) / n * 0.6
+    for k in range(1, n):
+        cands = [o for o in inside if abs(o - expected[k]) <= window and o > times[-1] + 0.05]
+        times.append(min(cands, key=lambda o: abs(o - expected[k])) if cands else max(expected[k], times[-1] + 0.05))
+    return [round(t, 3) for t in times]
+
+
+def _syllable_at(word: dict, t: float) -> int:
+    """Index in the word's text of the syllable being sung at time t."""
+    starts = syllable_starts(word["text"])
+    if t <= word["start"] or len(starts) == 1:
+        return starts[0]
+    if word.get("syl") and len(word["syl"]) == len(starts):
+        k = 0
+        while k + 1 < len(starts) and t >= word["syl"][k + 1] - 0.1:  # a chord a touch early still counts
+            k += 1
+        return starts[k]
+    dur = max(word["end"] - word["start"], 1e-3)
+    weights = [1.0] * len(starts)
+    if dur > 0.7:
+        weights[-1] = 2.0  # the last syllable is usually the held one
+    frac = min(1.0, (t - word["start"]) / dur) * sum(weights)
+    acc = 0.0
+    for k, w in enumerate(weights):
+        acc += w
+        if frac < acc - 1e-9:
+            return starts[k]
+    return starts[-1]
+
+
+def chords_of(word: dict) -> list[dict]:
+    """A word's chords as [{c: name, i: index in the text}] (older files had plain names)."""
+    out = []
+    for ch in word.get("chords", []) or []:
+        out.append({"c": ch, "i": 0} if isinstance(ch, str) else {"c": ch["c"], "i": int(ch.get("i", 0))})
+    return sorted(out, key=lambda x: x["i"])
+
+
 def place_chords(blocks: list[dict], changes: list[tuple[float, str]]) -> list[dict]:
-    """Put each chord change on a word, or in an instrumental block between lines."""
+    """Put each chord change on the syllable being sung, or in an instrumental block between lines."""
     lines = [i for i, b in enumerate(blocks) if b["type"] == "line" and b["words"]]
     for i in lines:
         for w in blocks[i]["words"]:
@@ -56,15 +141,22 @@ def place_chords(blocks: list[dict], changes: list[tuple[float, str]]) -> list[d
         for n, i in enumerate(lines):
             words = blocks[i]["words"]
             start, end = words[0]["start"], words[-1]["end"]
-            if start - CHORD_LEAD <= t <= end:
-                # the word sung at (or just after) the chord change
-                target = next((w for w in words if w["start"] >= t - CHORD_LEAD), words[-1])
-                target["chords"].append(name)
+            if start - CHORD_LEAD <= t <= end + 0.3:
+                # the word whose time slot holds t (from just before it starts until just before the next one)
+                k = 0
+                while k + 1 < len(words) and t >= words[k + 1]["start"] - CHORD_LEAD:
+                    k += 1
+                w = words[k]
+                if t <= w["end"] + 0.25:
+                    idx = _syllable_at(w, t)
+                else:
+                    idx = len(w["text"])  # played in a pause after the word
+                w["chords"].append({"c": name, "i": idx})
                 placed = True
                 break
             if t < start:
                 if t >= start - PICKUP:
-                    words[0]["chords"].append(name)
+                    words[0]["chords"].append({"c": name, "i": syllable_starts(words[0]["text"])[0]})
                 else:
                     interludes.setdefault(i, []).append(name)
                 placed = True
@@ -72,15 +164,23 @@ def place_chords(blocks: list[dict], changes: list[tuple[float, str]]) -> list[d
         if not placed:
             tail.append(name)
 
-    # The chord playing when a verse starts is always shown on its first word.
+    # The chord playing when a verse starts is always shown on its first syllable.
     for n, i in enumerate(lines):
         first = blocks[i]["words"][0]
         starts_section = n == 0 or i - 1 >= 0 and blocks[i - 1]["type"] in ("section", "break") \
             or i in interludes
-        if starts_section and not first["chords"]:
+        first_idx = syllable_starts(first["text"])[0]
+        if starts_section and not any(c["i"] <= first_idx for c in first["chords"]):
             current = _chord_at(changes, first["start"])
             if current:
-                first["chords"].append(current)
+                first["chords"].insert(0, {"c": current, "i": first_idx})
+    for i in lines:  # same chord twice in a row on one word: keep the first
+        for w in blocks[i]["words"]:
+            kept: list[dict] = []
+            for ch in sorted(w["chords"], key=lambda x: x["i"]):
+                if not kept or kept[-1]["c"] != ch["c"]:
+                    kept.append(ch)
+            w["chords"] = kept
 
     out: list[dict] = []
     for i, b in enumerate(blocks):
@@ -100,6 +200,22 @@ def _dedupe(names: list[str]) -> list[str]:
     return out
 
 
+def vocal_onsets(slug: str):
+    """Times where a sung syllable starts, from the vocals stem (None if it can't be read)."""
+    try:
+        import librosa
+        import numpy as np
+
+        from . import audio_io
+
+        y = audio_io.load(lyrics.vocals_path(slug), 16000, 2).mean(axis=0)
+        env = librosa.onset.onset_strength(y=y, sr=16000, hop_length=160)
+        return np.asarray(librosa.onset.onset_detect(onset_envelope=env, sr=16000, hop_length=160,
+                                                     units="time", backtrack=True))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def build(slug: str) -> dict:
     folder = library.song_dir(slug)
     lyr = lyrics.read(slug)
@@ -112,6 +228,11 @@ def build(slug: str) -> dict:
     else:
         blocks = lyrics.whisper_lines(lyr)
         source = "whisper"
+    onsets = vocal_onsets(slug)
+    for b in blocks:
+        if b["type"] == "line":
+            for w in b["words"]:
+                w["syl"] = syllable_times(w, onsets)
     blocks = place_chords(blocks, _chord_changes(analysis))
     tempo = analysis.get("tempo") or {}
     cifra = {
@@ -122,6 +243,7 @@ def build(slug: str) -> dict:
         "bpm": tempo.get("bpm"),
         "time_signature": tempo.get("time_signature"),
         "lyrics_source": source,
+        "match": lyrics.match_ratio(blocks),     # share of pasted words found in the singing
         "edited": False,
         "blocks": blocks,
     }
@@ -176,19 +298,22 @@ def header_lines(cifra: dict, transpose: int, capo: int) -> list[str]:
 
 # --- plain text ------------------------------------------------------------------------------
 def _text_pair(words: list[dict], name) -> tuple[str, str]:
+    """Chord line + lyric line, each chord above its syllable, never overlapping."""
     chord_line, lyric_line = "", ""
     for w in words:
         if lyric_line:
             lyric_line += " "
-        names = " ".join(name(c) for c in w.get("chords", []))
-        if names:
-            col = len(lyric_line)
-            if len(chord_line) > col - 1 and chord_line:
-                # the previous chord is still in the way: push this word along
-                pad = len(chord_line) + 1 - col
-                lyric_line += " " * pad
-                col += pad
-            chord_line += " " * (col - len(chord_line)) + names
+        chs = chords_of(w)
+        base = len(lyric_line)
+        if chs and chord_line:
+            # the previous chord is still in the way: push this word along
+            need = len(chord_line) + 1 - (base + chs[0]["i"])
+            if need > 0:
+                lyric_line += " " * need
+                base += need
+        for ch in chs:
+            col = max(base + min(ch["i"], len(w["text"])), len(chord_line) + 1 if chord_line else 0)
+            chord_line += " " * (col - len(chord_line)) + name(ch["c"])
         lyric_line += w["text"]
     return chord_line.rstrip(), lyric_line
 
@@ -295,19 +420,23 @@ def render_pdf(cifra: dict, transpose: int = 0, capo: int = 0) -> bytes:
             chord_end = -1e9
             space = stringWidth(" ", *LYRIC)
             for w in words:
-                names = " ".join(name(ch) for ch in w.get("chords", []))
+                chs = chords_of(w)
                 ww = stringWidth(w["text"], *LYRIC)
                 if x + ww > right and x > margin:  # wrap onto a new pair of rows
                     y -= row_h
                     need(row_h)
                     x, chord_end = margin, -1e9
-                if names:
-                    if x < chord_end + 4:
-                        x = chord_end + 4
+                if chs:
+                    first_off = stringWidth(w["text"][: chs[0]["i"]], *LYRIC)
+                    if x + first_off < chord_end + 4:  # don't let chords overlap: move the word along
+                        x = chord_end + 4 - first_off
                     c.setFont(*CHORD)
                     c.setFillColor(chord_colour)
-                    c.drawString(x, y - 10, names)
-                    chord_end = x + stringWidth(names, *CHORD)
+                    for ch in chs:
+                        cx = max(x + stringWidth(w["text"][: ch["i"]], *LYRIC), chord_end + 4)
+                        label = name(ch["c"])
+                        c.drawString(cx, y - 10, label)
+                        chord_end = cx + stringWidth(label, *CHORD)
                 c.setFont(*LYRIC)
                 c.setFillColor(HexColor("#111111"))
                 c.drawString(x, y - (13 if has_chords else 0) - 11, w["text"])
@@ -318,3 +447,56 @@ def render_pdf(cifra: dict, transpose: int = 0, capo: int = 0) -> bytes:
     c.drawString(margin, margin - 10, "Made with CBL Stems: chords and lyrics found automatically, check before use.")
     c.save()
     return buf.getvalue()
+
+
+# --- editing one line, written ChordPro-style: "Can[C]tai que o Sal[G]vador" --------------------------
+def to_chordpro(line: dict, name=lambda c: c) -> str:
+    parts = []
+    for w in line["words"]:
+        text = w["text"]
+        out, last = "", 0
+        for ch in chords_of(w):
+            i = min(ch["i"], len(text))
+            out += text[last:i] + f"[{name(ch['c'])}]"
+            last = i
+        parts.append(out + text[last:])
+    return " ".join(parts)
+
+
+def from_chordpro(text: str, old: dict, unname=lambda c: c) -> dict:
+    """Parse an edited line. Words keep their times if the words didn't change; otherwise the
+    line's time span is shared out by word length."""
+    import re
+
+    tokens = text.split()
+    words: list[dict] = []
+    pending: list[str] = []  # chords typed on their own before a word
+    for tok in tokens:
+        clean, chs, pos = "", [], 0
+        for m in re.finditer(r"\[([^\]]*)\]|([^\[]+)", tok):
+            if m.group(1) is not None:
+                if m.group(1).strip():
+                    chs.append({"c": unname(m.group(1).strip()), "i": len(clean)})
+            else:
+                clean += m.group(2)
+        if not clean:  # only chords: they go on the next word (or after the last one)
+            pending += [c["c"] for c in chs]
+            continue
+        chs = [{"c": c, "i": 0} for c in pending] + chs
+        pending = []
+        words.append({"text": clean, "chords": chs})
+    if pending and words:
+        words[-1]["chords"] += [{"c": c, "i": len(words[-1]["text"])} for c in pending]
+    old_words = old.get("words", [])
+    if [lyrics.normalise(w["text"]) for w in words] == [lyrics.normalise(w["text"]) for w in old_words]:
+        for w, o in zip(words, old_words):
+            w["start"], w["end"] = o["start"], o["end"]
+    elif words and old_words:
+        start, end = old_words[0]["start"], old_words[-1]["end"]
+        total = sum(len(w["text"]) + 1 for w in words)
+        t = start
+        for w in words:
+            d = (end - start) * (len(w["text"]) + 1) / total
+            w["start"], w["end"] = round(t, 3), round(t + d * 0.9, 3)
+            t += d
+    return {"type": "line", "words": words}
