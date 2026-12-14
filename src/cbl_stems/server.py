@@ -282,6 +282,9 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
 def free_port(preferred: int) -> int:
     for port in [preferred, *range(preferred + 1, preferred + 20)]:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            # Like the server itself: a port just freed by Ctrl+C counts as free, so a
+            # restart keeps the same address (and the open browser tab keeps working).
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 s.bind(("127.0.0.1", port))
                 return port

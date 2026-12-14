@@ -17,6 +17,21 @@
 - **The engine kept running the M1 code after the update** (Python loads its code once at start; the pages are read from disk each time). The new Analyse button then reached the old engine, which ignored "analyse" and separated again. Now: the engine notices when its files change and the page shows "restart the app"; requests with unknown fields are refused instead of being half-understood; if beat tracking fails on the Apple GPU it retries on the CPU.
 - **Zoom** (owner's request): − / + / Fit beside the ruler, keys + − 0, pinch or Cmd+scroll zooms around the mouse, sideways scroll pans, a scrollbar under the lanes; the view follows the playhead while playing (turning the page). Waveforms keep 100 peaks per second, so zooming in shows detail.
 
+### Second M2 test (14 Dec 2026): works; keys checked
+- Owner: chords useful ("some a bit early, a few mismatches, generally works well"); slow-down, click and zoom work well. Analysis on the Apple GPU takes 5–19 s per song.
+- **Key test** (stems without drums; every method agrees, high confidence):
+
+| Song | Owner said | librosa KK | librosa Temperley | Essentia bgate / edma / temperley / KK |
+|---|---|---|---|---|
+| Cantai que o Salvador chegou | C | C major | C major | C major (all four) |
+| Josue Avila - O Holy Night | Eb | **A major** | A major | A major (all four) |
+| Passion - O Come All Ye Faithful | A | **Eb major** | Eb major | Eb major (all four) |
+
+  Holy Night and O Come All Ye Faithful look swapped in the owner's list (asked him to confirm). If confirmed, all methods are 3/3; we keep librosa + Krumhansl (no extra dependency).
+- **"Chords early":** chord changes line up with bass-note onsets in the stems (median −0.03 to 0.00 s on all three songs), so the detection isn't early. The display was: the playhead used the audio clock, which runs ahead of the speakers by the output latency (tens of ms; 150–250 ms on Bluetooth/AirPods). The playhead, bar/beat and current chord now follow what is actually heard (`getOutputTimestamp`), and the footer shows the measured output delay.
+- Restarting with Ctrl+C sometimes moved the app to port 8766 (the port was still marked busy for a moment); it now reuses 8765.
+- Observation: O Holy Night (12/8) comes out as "3/4 at 177 BPM": Beat This! counts the eighth notes, so each "bar" is really one dotted-quarter beat. A compound-metre fix (6/8, 12/8) would be a small follow-up.
+
 ### Owner's checklist for M2 (on the Mac)
 1. **Restart** `uv run cbl-stems app` (Ctrl+C first if it's running), open a song, press **Analyse**/**Re-analyse** (or `uv run cbl-stems analyse falai`), and note the time on the Apple GPU.
 2. Turn the click on: does it sit on the beat all the way through? Do the bar numbers start on the real "1"?

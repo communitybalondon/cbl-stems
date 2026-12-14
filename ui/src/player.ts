@@ -127,6 +127,33 @@ export class Player {
     return this.positionAt(this.ctx.currentTime);
   }
 
+  /**
+   * Audio-clock time of the sound leaving the speakers right now. currentTime runs ahead of
+   * what you hear by the output latency (a few ms on built-in speakers, 150-250 ms on
+   * Bluetooth/AirPods), so anything drawn on screen (playhead, current chord) uses this.
+   */
+  heardTime(): number {
+    const ctx = this.ctx;
+    let t = ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0);
+    try {
+      const ts = ctx.getOutputTimestamp();
+      if (ts.contextTime && ts.performanceTime) t = ts.contextTime + (performance.now() - ts.performanceTime) / 1000;
+    } catch {
+      /* older browsers: use the latency estimate above */
+    }
+    return Math.min(t, ctx.currentTime);
+  }
+
+  /** Song position of what you're hearing now (for the display). */
+  get heardPosition(): number {
+    return this.positionAt(this.heardTime());
+  }
+
+  /** How far the audio output lags behind the audio clock, in ms. */
+  outputLatencyMs(): number {
+    return Math.max(0, Math.round((this.ctx.currentTime - this.heardTime()) * 1000));
+  }
+
   /** Inside an active loop, positions past its end come round again from its start. */
   private wrap(raw: number): number {
     const l = this.loop;

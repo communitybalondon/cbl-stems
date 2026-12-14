@@ -312,12 +312,22 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
   }, [practice.click_on, practice.click_db, grid, loadedStems]);
 
   // --- playhead: follow the audio clock while playing ------------------------------------
+  const latencySamples = useRef<number[]>([]);
+  const [latency, setLatency] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => {
+      const xs = latencySamples.current.splice(0);
+      if (xs.length) setLatency(xs.sort((a, b) => a - b)[xs.length >> 1]);
+    }, 2000);
+    return () => clearInterval(t);
+  }, []);
   useEffect(() => {
     let frame = 0;
     const tick = () => {
       const p = playerRef.current;
       if (p) {
-        setPosition(p.position);
+        setPosition(p.heardPosition); // what you hear, not what's queued for the speakers
+        if (p.isPlaying) latencySamples.current.push(p.outputLatencyMs());
         if (p.isPlaying && p.position >= p.duration - 0.005) {
           p.pause();
           setPlaying(false);
@@ -760,6 +770,7 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
       <footer className="song-footer muted small-text">
         <RunDetails run={run} />
         {memory > 0 && <span>Audio in browser memory: {Math.round(memory / 1e6)} MB</span>}
+        {latency > 0 && <span title="The display is delayed by this much so it matches what you hear">Output delay: {latency} ms</span>}
         <span>Space play · Home start · ← → 5 s · drag ruler = loop · L loop · A/B loop points · [ ] speed · C click · + − 0 zoom · E export</span>
       </footer>
     </>
