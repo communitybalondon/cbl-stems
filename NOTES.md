@@ -13,8 +13,12 @@
 - Tested in headless Chrome: loop wraps correctly at 100% and 80%; audio level at 90% matches 100% (−0.2 dB); stems and click both reach the output; memory 127 MB for 60 s of 6 stems, doubled (254 MB) once a speed change creates the stretch copy.
 - Known limit: on a very short excerpt of a busy section the tempo can come out doubled (an 8 s clip of Falai gave 196 BPM). Whole songs are fine.
 
+### Fixes after the first M2 test (14 Dec 2026)
+- **The engine kept running the M1 code after the update** (Python loads its code once at start; the pages are read from disk each time). The new Analyse button then reached the old engine, which ignored "analyse" and separated again. Now: the engine notices when its files change and the page shows "restart the app"; requests with unknown fields are refused instead of being half-understood; if beat tracking fails on the Apple GPU it retries on the CPU.
+- **Zoom** (owner's request): − / + / Fit beside the ruler, keys + − 0, pinch or Cmd+scroll zooms around the mouse, sideways scroll pans, a scrollbar under the lanes; the view follows the playhead while playing (turning the page). Waveforms keep 100 peaks per second, so zooming in shows detail.
+
 ### Owner's checklist for M2 (on the Mac)
-1. `uv run cbl-stems app`, open Falai, press **Re-analyse** (or `uv run cbl-stems analyse falai`), and note the time on the Apple GPU.
+1. **Restart** `uv run cbl-stems app` (Ctrl+C first if it's running), open a song, press **Analyse**/**Re-analyse** (or `uv run cbl-stems analyse falai`), and note the time on the Apple GPU.
 2. Turn the click on: does it sit on the beat all the way through? Do the bar numbers start on the real "1"?
 3. Loop a section (drag on the ruler), play at 70–80%: any artefacts, any drift between stems? Does the loop restart cleanly?
 4. Chords: how close are they? Note the wrong ones (a chord sheet for comparison helps).

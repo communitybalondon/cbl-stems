@@ -19,6 +19,7 @@ export type EngineInfo = {
   models: ModelInfo[];
   library: string;
   beat_model_installed: boolean;
+  restart_needed: boolean; // the app's files changed since the engine started
 };
 
 export type Run = {

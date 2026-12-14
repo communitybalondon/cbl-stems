@@ -24,7 +24,7 @@ import soundfile as sf
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from . import __version__, export, library
 from .jobs import JobManager
@@ -33,7 +33,13 @@ WEB_DIR = Path(__file__).parent / "web"     # the built browser app (committed t
 DEFAULT_PORT = 8765
 
 
-class JobRequest(BaseModel):
+class Strict(BaseModel):
+    # Unknown fields are an error, so a browser page and an engine from different
+    # versions fail loudly instead of quietly doing something else.
+    model_config = ConfigDict(extra="forbid")
+
+
+class JobRequest(Strict):
     slugs: list[str]
     kind: str = "separate"      # or "analyse"
     model_id: str | None = None
@@ -41,7 +47,7 @@ class JobRequest(BaseModel):
     stems: list[str] | None = None
 
 
-class ExportRequest(BaseModel):
+class ExportRequest(Strict):
     run: str
     kind: str                   # "stems" or "mix"
     stems: list[str] | None = None
@@ -51,8 +57,26 @@ class ExportRequest(BaseModel):
     end: float | None = None
 
 
-class RevealRequest(BaseModel):
+class RevealRequest(Strict):
     file: str
+
+
+def code_fingerprint() -> str:
+    """Changes whenever the app's files change on disk (e.g. after `git pull`).
+
+    The engine compares this with the fingerprint from when it started: if they
+    differ, the browser shows "restart the app", because Python keeps running the
+    old code until it's restarted, while the page is already the new one.
+    """
+    import hashlib
+
+    pkg = Path(__file__).parent
+    h = hashlib.sha256()
+    for p in sorted([*pkg.rglob("*.py"), WEB_DIR / "index.html"]):
+        if p.is_file():
+            st = p.stat()
+            h.update(f"{p.relative_to(pkg)}:{st.st_size}:{st.st_mtime_ns}".encode())
+    return h.hexdigest()[:16]
 
 
 def beats_checkpoint_installed() -> bool:
@@ -68,6 +92,7 @@ def _not_found(e: Exception) -> HTTPException:
 def create_app(jobs: JobManager | None = None) -> FastAPI:
     app = FastAPI(title="CBL Stems", version=__version__)
     app.state.jobs = jobs or JobManager()
+    started_fingerprint = code_fingerprint()
     cache: dict = {}
 
     # --- engine info --------------------------------------------------------
@@ -94,6 +119,7 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
             "default_model": reg.default_id, "models": models,
             "library": str(library.library_dir()),
             "beat_model_installed": beats_checkpoint_installed(),
+            "restart_needed": code_fingerprint() != started_fingerprint,
         }
 
     # --- library ------------------------------------------------------------

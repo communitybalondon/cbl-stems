@@ -102,3 +102,17 @@ def test_cancel_queued_job_and_remove_song(client, song):
     assert client.jobs.wait_idle()
     assert client.delete(f"/api/songs/{song}").status_code == 200
     assert client.get("/api/songs").json() == []
+
+
+def test_unknown_fields_are_refused(client, song):
+    r = client.post("/api/jobs", json={"slugs": [song], "kidn": "analyse"})
+    assert r.status_code == 422
+
+
+def test_restart_needed_after_files_change(home, monkeypatch):
+    from cbl_stems import server
+
+    fingerprints = iter(["at start", "after git pull"])
+    monkeypatch.setattr(server, "code_fingerprint", lambda: next(fingerprints))
+    with TestClient(server.create_app(JobManager(run_fn=fake_separation))) as c:
+        assert c.get("/api/info").json()["restart_needed"] is True

@@ -177,10 +177,21 @@ def analyse(slug: str, device_pref: str = "auto", *,
     mix = audio_io.load(src, beat_tracker.SAMPLE_RATE, 2)
     duration = mix.shape[-1] / beat_tracker.SAMPLE_RATE
     log("Finding the beats")
-    beats, downbeats = beat_tracker.track(
-        mix, beat_tracker.SAMPLE_RATE, device,
-        progress=lambda f: report(0.05 + 0.65 * f), should_cancel=should_cancel, log=log,
-    )
+    try:
+        beats, downbeats = beat_tracker.track(
+            mix, beat_tracker.SAMPLE_RATE, device,
+            progress=lambda f: report(0.05 + 0.65 * f), should_cancel=should_cancel, log=log,
+        )
+    except Exception as e:  # noqa: BLE001
+        if device.type == "cpu" or type(e).__name__ == "Cancelled":
+            raise
+        # The beat model is small: if the GPU path fails for any reason, the CPU is fine.
+        log(f"Finding the beats on the CPU instead ({type(e).__name__} on {device.type})")
+        device = devices.pick("cpu")
+        beats, downbeats = beat_tracker.track(
+            mix, beat_tracker.SAMPLE_RATE, device,
+            progress=lambda f: report(0.05 + 0.65 * f), should_cancel=should_cancel, log=log,
+        )
     tempo = tempo_summary(beats, downbeats)
 
     log("Finding the key")

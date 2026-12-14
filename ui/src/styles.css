@@ -196,3 +196,12 @@ input.click-vol { width: 70px; }
   background: rgba(255, 255, 255, 0.025);
 }
 .loop-region.on { border-color: var(--accent); background: rgba(245, 185, 66, 0.09); }
+
+/* --- zoom --- */
+.zoom { display: flex; align-items: center; gap: 4px; width: 100%; }
+button.zb { width: 22px; height: 18px; padding: 0; font-size: 13px; line-height: 1; }
+button.zb.fit { width: auto; padding: 0 6px; font-size: 11px; }
+.zoom-level { font-size: 11px; color: var(--accent); min-width: 26px; text-align: right; }
+.scroller { display: flex; align-items: center; margin-top: 6px; }
+.scroller > div { display: flex; align-items: center; gap: 8px; padding-left: 12px; }
+.scroller input { flex: 1; }

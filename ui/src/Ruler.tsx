@@ -1,12 +1,13 @@
 import { useRef, type MouseEvent as ReactMouseEvent } from "react";
 import { formatTime, type ChordSegment } from "./api";
 import type { Loop } from "./player";
-import { fracOf, useSize } from "./Waveform";
+import { fracOf, useSize, type View } from "./Waveform";
 
 const DRAG_PIXELS = 4; // moving less than this is a click (seek), more is a loop drag
 
 type RulerProps = {
   duration: number;
+  view: View;
   downbeats: number[] | null; // in this run's time; null = no analysis (show seconds)
   snap: (t: number, free: boolean) => number;
   onSeek: (t: number) => void;
@@ -15,32 +16,34 @@ type RulerProps = {
 };
 
 // Bar numbers (or seconds, before analysis). Click = jump there, drag = set the A–B loop.
-export function Ruler({ duration, downbeats, snap, onSeek, onLoopDrag, onLoopSet }: RulerProps) {
+export function Ruler({ duration, view, downbeats, snap, onSeek, onLoopDrag, onLoopSet }: RulerProps) {
   const box = useRef<HTMLDivElement>(null);
   const size = useSize(box);
+  const span = Math.max(1e-6, view.end - view.start);
+  const inView = (t: number) => t >= view.start - 0.001 && t <= view.end;
 
   const marks: { t: number; label: string }[] = [];
   if (duration > 0 && size.w > 0) {
     if (downbeats && downbeats.length > 1) {
-      const barPx = ((downbeats[downbeats.length - 1] - downbeats[0]) / (downbeats.length - 1) / duration) * size.w;
+      const barPx = ((downbeats[downbeats.length - 1] - downbeats[0]) / (downbeats.length - 1) / span) * size.w;
       const every = [1, 2, 4, 8, 16, 32].find((n) => n * barPx >= 26) ?? 64;
       downbeats.forEach((t, i) => {
-        if (i % every === 0 && t >= 0 && t <= duration) marks.push({ t, label: String(i + 1) });
+        if (i % every === 0 && t >= 0 && t <= duration && inView(t)) marks.push({ t, label: String(i + 1) });
       });
     } else {
       const steps = [1, 2, 5, 10, 15, 30, 60, 120];
-      const step = steps.find((s) => (s / duration) * size.w >= 56) ?? 300;
-      for (let t = 0; t <= duration; t += step) marks.push({ t, label: formatTime(t) });
+      const step = steps.find((s) => (s / span) * size.w >= 56) ?? 300;
+      for (let t = Math.ceil(view.start / step) * step; t <= view.end; t += step) marks.push({ t, label: formatTime(t) });
     }
   }
 
   function onMouseDown(e: ReactMouseEvent<HTMLDivElement>) {
     const el = e.currentTarget;
     const x0 = e.clientX;
-    const t0 = fracOf(e) * duration;
+    const t0 = view.start + fracOf(e) * span;
     let dragging = false;
     const range = (ev: MouseEvent): Loop => {
-      const t1 = fracOf(ev, el) * duration;
+      const t1 = view.start + fracOf(ev, el) * span;
       const a = snap(Math.min(t0, t1), ev.shiftKey);
       const b = snap(Math.max(t0, t1), ev.shiftKey);
       return { start: a, end: b };
@@ -68,7 +71,7 @@ export function Ruler({ duration, downbeats, snap, onSeek, onLoopDrag, onLoopSet
   return (
     <div className="wave ruler" ref={box} onMouseDown={onMouseDown} title="Click: jump there · Drag: set the loop (Shift: no snap)">
       {marks.map((m) => (
-        <span key={m.t} style={{ left: `${(m.t / duration) * 100}%` }}>
+        <span key={m.t} style={{ left: `${((m.t - view.start) / span) * 100}%` }}>
           {m.label}
         </span>
       ))}
@@ -79,31 +82,33 @@ export function Ruler({ duration, downbeats, snap, onSeek, onLoopDrag, onLoopSet
 // The detected chords, one box per chord, under the ruler. The one playing now is highlighted.
 export function ChordStrip({
   segments,
-  duration,
+  view,
   position,
   onSeek,
 }: {
   segments: ChordSegment[];
-  duration: number;
+  view: View;
   position: number;
   onSeek: (t: number) => void;
 }) {
+  const span = Math.max(1e-6, view.end - view.start);
   return (
     <div className="wave chords">
       {segments
-        .filter((s) => s.chord !== "N" && s.end > 0 && s.start < duration)
+        .filter((s) => s.chord !== "N" && s.end > view.start && s.start < view.end)
         .map((s) => {
-          const a = Math.max(0, s.start);
+          const a = Math.max(view.start, s.start);
+          const b = Math.min(view.end, s.end);
           const now = position >= s.start && position < s.end;
           return (
             <div
               key={`${s.start}-${s.chord}`}
               className={`chord ${now ? "now" : ""}`}
-              style={{ left: `${(a / duration) * 100}%`, width: `${((Math.min(s.end, duration) - a) / duration) * 100}%` }}
+              style={{ left: `${((a - view.start) / span) * 100}%`, width: `${((b - a) / span) * 100}%` }}
               title={`${s.chord} (${formatTime(s.start, true)})`}
               onMouseDown={(e) => {
                 e.stopPropagation();
-                onSeek(a);
+                onSeek(Math.max(0, s.start));
               }}
             >
               {s.chord}

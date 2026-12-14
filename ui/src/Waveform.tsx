@@ -1,24 +1,30 @@
 import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 
-export type Grid = { bars: number[]; beats: number[] }; // positions as fractions (0..1) of the song
+export type Grid = { bars: number[]; beats: number[] }; // times in seconds
+export type View = { start: number; end: number }; // the part of the song on screen, in seconds
 
-// Draws one stem's waveform (whole song, fitted to the width), over faint beat and bar lines.
+// Draws one stem's waveform for the visible part of the song, over faint beat and bar lines.
 // Click to move the playhead.
 export default function Waveform({
   peaks,
+  duration,
+  view,
   colour,
   dim,
   grid,
   onSeek,
 }: {
   peaks: Float32Array | undefined;
+  duration: number;
+  view: View;
   colour: string;
   dim: boolean;
   grid: Grid | null;
-  onSeek: (frac: number) => void;
+  onSeek: (t: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const size = useSize(canvas);
+  const span = Math.max(1e-6, view.end - view.start);
 
   useEffect(() => {
     const c = canvas.current;
@@ -28,29 +34,33 @@ export default function Waveform({
     c.height = Math.round(size.h * dpr);
     const g = c.getContext("2d")!;
     g.clearRect(0, 0, c.width, c.height);
+    const xOf = (t: number) => Math.round(((t - view.start) / span) * c.width);
 
-    if (grid) {
-      const beatGap = grid.beats.length > 1 ? (grid.beats[1] - grid.beats[0]) * c.width : 0;
-      if (beatGap >= 6 * dpr) {
+    if (grid && grid.beats.length > 1) {
+      const beatPx = ((grid.beats[grid.beats.length - 1] - grid.beats[0]) / (grid.beats.length - 1) / span) * c.width;
+      if (beatPx >= 6 * dpr) {
         g.fillStyle = "rgba(255,255,255,0.035)";
-        for (const f of grid.beats) g.fillRect(Math.round(f * c.width), 0, 1, c.height);
+        for (const t of grid.beats) if (t >= view.start && t <= view.end) g.fillRect(xOf(t), 0, 1, c.height);
       }
-      const barGap = grid.bars.length > 1 ? (grid.bars[1] - grid.bars[0]) * c.width : 0;
-      if (barGap >= 4 * dpr) {
+      if (beatPx * 3 >= 4 * dpr) {
         g.fillStyle = "rgba(255,255,255,0.09)";
-        for (const f of grid.bars) g.fillRect(Math.round(f * c.width), 0, 1, c.height);
+        for (const t of grid.bars) if (t >= view.start && t <= view.end) g.fillRect(xOf(t), 0, Math.max(1, dpr), c.height);
       }
     }
 
-    if (!peaks) return;
+    if (!peaks || !duration) return;
     const buckets = peaks.length / 2;
+    const perSecond = buckets / duration;
     const mid = c.height / 2;
     const scale = mid * 0.95;
     g.fillStyle = colour;
     g.globalAlpha = dim ? 0.25 : 0.9;
     for (let x = 0; x < c.width; x++) {
-      const a = Math.floor((x / c.width) * buckets);
-      const b = Math.max(a + 1, Math.floor(((x + 1) / c.width) * buckets));
+      const t0 = view.start + (x / c.width) * span;
+      const t1 = view.start + ((x + 1) / c.width) * span;
+      const a = Math.floor(t0 * perSecond);
+      const b = Math.min(buckets, Math.max(a + 1, Math.floor(t1 * perSecond)));
+      if (a >= buckets || a < 0) continue;
       let min = 0;
       let max = 0;
       for (let i = a; i < b; i++) {
@@ -62,10 +72,10 @@ export default function Waveform({
       g.fillRect(x, top, 1, h);
     }
     g.globalAlpha = 1;
-  }, [peaks, colour, dim, size, grid]);
+  }, [peaks, duration, view.start, span, colour, dim, size, grid]);
 
   return (
-    <div className="wave" onMouseDown={(e) => onSeek(fracOf(e))}>
+    <div className="wave" onMouseDown={(e) => onSeek(view.start + fracOf(e) * span)}>
       <canvas ref={canvas} />
       {!peaks && <div className="wave-loading">loading…</div>}
     </div>

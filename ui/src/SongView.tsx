@@ -29,9 +29,11 @@ import { Player, computePeaks, dbToGain, type Loop } from "./player";
 import { ChordStrip, Ruler } from "./Ruler";
 import SeparateDialog, { JobProgress } from "./SeparateDialog";
 import { activeJob } from "./useJobs";
-import Waveform, { type Grid } from "./Waveform";
+import Waveform, { type Grid, type View } from "./Waveform";
 
 const CONTROLS_WIDTH = 300; // px: the mixer strip on the left of each lane
+const MIN_VIEW_SECONDS = 3; // the most you can zoom in
+const ZOOM_STEP = 2;
 
 type Props = { slug: string; info: EngineInfo | null; jobs: Job[] };
 
@@ -205,6 +207,9 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
   const [position, setPosition] = useState(0);
   const [memory, setMemory] = useState(0);
   const [dragLoop, setDragLoop] = useState<Loop | null>(null);
+  const [view, setView] = useState<View>({ start: 0, end: 0 }); // the part of the song on screen
+  const [follow, setFollow] = useState(true); // keep the playhead on screen while playing
+  const lanesRef = useRef<HTMLDivElement>(null);
   const allLoaded = loadedStems.length === run.stems.length;
 
   // --- beat grid in this run's time (an excerpt starts later in the song) -------------
@@ -217,13 +222,7 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
     return { beats, downbeats, numbers: analysis.beat_numbers, chords };
   }, [analysis, run.start]);
 
-  const lineGrid: Grid | null = useMemo(
-    () =>
-      grid && duration
-        ? { beats: grid.beats.map((t) => t / duration), bars: grid.downbeats.map((t) => t / duration) }
-        : null,
-    [grid, duration],
-  );
+  const lineGrid: Grid | null = useMemo(() => (grid ? { beats: grid.beats, bars: grid.downbeats } : null), [grid]);
 
   const snap = useCallback(
     (t: number, free = false) => {
@@ -259,7 +258,8 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
         .then(() => {
           if (abort.signal.aborted) return;
           const buf = player.buffer(stem)!;
-          setPeaks((p) => ({ ...p, [stem]: computePeaks(buf) }));
+          // 100 peaks per second, so zooming in still shows detail
+          setPeaks((p) => ({ ...p, [stem]: computePeaks(buf, Math.max(3000, Math.ceil(buf.duration * 100))) }));
           setLoadedStems((s) => [...s, stem]);
           setDuration(player.duration);
           setMemory(player.memoryBytes());
@@ -341,9 +341,85 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
   }, [allLoaded]);
 
   const seek = useCallback((t: number) => {
+    setFollow(true);
     playerRef.current?.seek(t);
     setPosition(playerRef.current?.position ?? t);
   }, []);
+
+  // --- zoom ----------------------------------------------------------------------------------
+  useEffect(() => {
+    if (duration) setView({ start: 0, end: duration });
+  }, [duration]);
+  const span = Math.max(1e-6, view.end - view.start);
+  const zoomed = duration > 0 && span < duration - 0.01;
+
+  /** New view of `newSpan` seconds, keeping time `anchor` at the same place on screen. */
+  const zoomTo = useCallback(
+    (newSpan: number, anchor?: number) => {
+      if (!duration) return;
+      setView((v) => {
+        const cur = Math.max(1e-6, v.end - v.start);
+        const s2 = Math.max(Math.min(MIN_VIEW_SECONDS, duration), Math.min(duration, newSpan));
+        const pos = playerRef.current?.position ?? 0;
+        const at = anchor ?? (pos >= v.start && pos <= v.end ? pos : v.start + cur / 2);
+        const frac = (at - v.start) / cur;
+        const start = Math.max(0, Math.min(duration - s2, at - frac * s2));
+        return { start, end: start + s2 };
+      });
+    },
+    [duration],
+  );
+  const zoomIn = useCallback(() => zoomTo(span / ZOOM_STEP), [zoomTo, span]);
+  const zoomOut = useCallback(() => zoomTo(span * ZOOM_STEP), [zoomTo, span]);
+  const zoomFit = useCallback(() => duration && setView({ start: 0, end: duration }), [duration]);
+  const panTo = useCallback(
+    (start: number) => setView((v) => {
+      const w = v.end - v.start;
+      const s0 = Math.max(0, Math.min(duration - w, start));
+      return { start: s0, end: s0 + w };
+    }),
+    [duration],
+  );
+
+  // Trackpad / mouse wheel over the lanes: pinch or Cmd/Ctrl+scroll zooms around the mouse,
+  // sideways scroll (or Shift+scroll) moves along the song. Plain scrolling scrolls the page.
+  useEffect(() => {
+    const el = lanesRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const r = el.getBoundingClientRect();
+      const x = e.clientX - r.left - CONTROLS_WIDTH;
+      const w = r.width - CONTROLS_WIDTH;
+      if (x < 0 || !duration) return;
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        setView((v) => {
+          const cur = v.end - v.start;
+          const at = v.start + (x / w) * cur;
+          const s2 = Math.max(Math.min(MIN_VIEW_SECONDS, duration), Math.min(duration, cur * Math.exp(e.deltaY * 0.01)));
+          const start = Math.max(0, Math.min(duration - s2, at - (x / w) * s2));
+          return { start, end: start + s2 };
+        });
+      } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        e.preventDefault();
+        const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        setView((v) => {
+          const cur = v.end - v.start;
+          const start = Math.max(0, Math.min(duration - cur, v.start + (d / w) * cur));
+          return { start, end: start + cur };
+        });
+        setFollow(false);
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [duration]);
+
+  // While playing, turn the page when the playhead reaches the edge of the view.
+  useEffect(() => {
+    if (!playing || !follow || !zoomed) return;
+    if (position > view.end - span * 0.02 || position < view.start) panTo(position - span * 0.05);
+  }, [position, playing, follow, zoomed, view.start, view.end, span, panTo]);
 
   const setSpeed = useCallback(
     (speed: number) => setPractice((p) => ({ ...p, speed: Math.round(Math.max(0.5, Math.min(1.2, speed)) * 100) / 100 })),
@@ -386,24 +462,30 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
       else if (key === "a") setLoopPoint("start");
       else if (key === "b") setLoopPoint("end");
       else if (key === "c") setPractice((s) => ({ ...s, click_on: !s.click_on }));
+      else if (e.key === "+" || e.key === "=") zoomIn();
+      else if (e.key === "-" || e.key === "_") zoomOut();
+      else if (e.key === "0") zoomFit();
       else if (e.key === "[") setSpeed(practice.speed - 0.05);
       else if (e.key === "]") setSpeed(practice.speed + 0.05);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePlay, seek, onExport, setPractice, setLoopPoint, setSpeed, practice.speed, practice.loop, practice.loop_on]);
+  }, [togglePlay, seek, onExport, setPractice, setLoopPoint, setSpeed, zoomIn, zoomOut, zoomFit, practice.speed, practice.loop, practice.loop_on]);
 
   const update = (stem: string, change: Partial<StemSettings>) =>
     setMixer((m) => ({ ...m, stems: { ...m.stems, [stem]: { ...defaultStemSettings(), ...m.stems[stem], ...change } } }));
 
   // --- display helpers ---------------------------------------------------------------------
-  const frac = duration ? position / duration : 0;
+  const vfrac = (t: number) => (t - view.start) / span; // where a time is on screen (0..1)
+  const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
   const shownLoop = dragLoop ?? practice.loop;
+  const playheadVisible = duration > 0 && position >= view.start && position <= view.end;
+  const loopVisible = !!shownLoop && duration > 0 && shownLoop.end > view.start && shownLoop.start < view.end;
   const lanesStyle = {
     "--controls": `${CONTROLS_WIDTH}px`,
-    "--pos": frac,
-    "--ls": shownLoop && duration ? shownLoop.start / duration : 0,
-    "--le": shownLoop && duration ? shownLoop.end / duration : 0,
+    "--pos": clamp01(vfrac(position)),
+    "--ls": shownLoop ? clamp01(vfrac(shownLoop.start)) : 0,
+    "--le": shownLoop ? clamp01(vfrac(shownLoop.end)) : 0,
   } as CSSProperties;
   const barBeat = grid ? whereInBar(grid.beats, grid.numbers, grid.downbeats, position) : null;
   const chordIdx = grid ? grid.chords.findIndex((c) => position >= c.start && position < c.end) : -1;
@@ -536,13 +618,31 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
 
       {loadError && <div className="banner error">{loadError}</div>}
 
-      <div className="lanes" style={lanesStyle}>
+      <div className="lanes" style={lanesStyle} ref={lanesRef}>
         <div className="lane ruler-row">
           <div className="lane-controls muted small-text">
-            {allLoaded ? (grid ? "Bars" : "") : `Loading stems ${loadedStems.length}/${run.stems.length}…`}
+            {allLoaded ? (
+              <div className="zoom">
+                <span>{grid ? "Bars" : "Time"}</span>
+                <div className="spacer" />
+                <button className="zb" title="Zoom out (−)" onClick={zoomOut} disabled={!zoomed}>
+                  −
+                </button>
+                <button className="zb" title="Zoom in (+). Also: pinch, or Cmd+scroll" onClick={zoomIn} disabled={span <= MIN_VIEW_SECONDS + 0.01}>
+                  +
+                </button>
+                <button className="zb fit" title="Whole song (0)" onClick={zoomFit} disabled={!zoomed}>
+                  Fit
+                </button>
+                {zoomed && <span className="zoom-level">×{Math.round(duration / span)}</span>}
+              </div>
+            ) : (
+              `Loading stems ${loadedStems.length}/${run.stems.length}…`
+            )}
           </div>
           <Ruler
             duration={duration}
+            view={view}
             downbeats={grid ? grid.downbeats : null}
             snap={snap}
             onSeek={seek}
@@ -553,7 +653,7 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
         {grid && grid.chords.length > 0 && (
           <div className="lane chord-row">
             <div className="lane-controls muted small-text">Chords</div>
-            <ChordStrip segments={grid.chords} duration={duration} position={position} onSeek={seek} />
+            <ChordStrip segments={grid.chords} view={view} position={position} onSeek={seek} />
           </div>
         )}
         {run.stems.map((stem) => {
@@ -616,18 +716,51 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
                   <span className="db">{panLabel(st.pan)}</span>
                 </label>
               </div>
-              <Waveform peaks={peaks[stem]} colour={stemColour(stem)} dim={!on} grid={lineGrid} onSeek={(f) => seek(f * duration)} />
+              <Waveform
+                peaks={peaks[stem]}
+                duration={duration}
+                view={view}
+                colour={stemColour(stem)}
+                dim={!on}
+                grid={lineGrid}
+                onSeek={seek}
+              />
             </div>
           );
         })}
-        {shownLoop && duration > 0 && <div className={`loop-region ${practice.loop_on || dragLoop ? "on" : ""}`} />}
-        {duration > 0 && <div className="playhead" />}
+        {loopVisible && <div className={`loop-region ${practice.loop_on || dragLoop ? "on" : ""}`} />}
+        {playheadVisible && <div className="playhead" />}
       </div>
+
+      {zoomed && (
+        <div className="scroller">
+          <div style={{ width: CONTROLS_WIDTH }} className="muted small-text">
+            {formatTime(view.start)}–{formatTime(view.end)}
+            {!follow && playing && (
+              <button className="small ghost" onClick={() => setFollow(true)} title="Keep the playhead on screen">
+                Follow
+              </button>
+            )}
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={Math.max(0, duration - span)}
+            step={0.01}
+            value={view.start}
+            onChange={(e) => {
+              setFollow(false);
+              panTo(Number(e.target.value));
+            }}
+            title="Move along the song"
+          />
+        </div>
+      )}
 
       <footer className="song-footer muted small-text">
         <RunDetails run={run} />
         {memory > 0 && <span>Audio in browser memory: {Math.round(memory / 1e6)} MB</span>}
-        <span>Space play · Home start · ← → 5 s · drag ruler = loop · L loop · A/B loop points · [ ] speed · C click · E export</span>
+        <span>Space play · Home start · ← → 5 s · drag ruler = loop · L loop · A/B loop points · [ ] speed · C click · + − 0 zoom · E export</span>
       </footer>
     </>
   );

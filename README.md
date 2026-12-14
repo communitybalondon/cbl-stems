@@ -35,12 +35,12 @@ uv run cbl-stems app
 Your browser opens at `http://127.0.0.1:8765`. Keep the Terminal window open while you use it; press Ctrl+C there to stop. Nothing leaves your computer: the page is served by the engine running on your own machine.
 
 - **Library:** drop songs onto the page (or click to choose files). After an import you're asked which model, device and stems to use; the separation runs in the background with a progress bar and can be cancelled.
-- **Song view:** one lane per stem with volume, pan, mute (M) and solo (S; alt-click solos just that one). Click a waveform to jump there. Keys: Space play/pause, Home back to start, ← → 5 seconds, E export. Mixer settings are saved with the song.
+- **Song view:** one lane per stem with volume, pan, mute (M) and solo (S; alt-click solos just that one). Click a waveform to jump there. Zoom with − / + / Fit by the ruler, the + − 0 keys, or pinch / Cmd+scroll; scroll sideways to move along the song. Keys: Space play/pause, Home back to start, ← → 5 seconds, E export. Mixer settings are saved with the song.
 - **Analysis** (runs by itself after separating): bars and beats, BPM, time signature, key and chords. The first analysis downloads the beat tracker (80 MB, once).
 - **Practice:** drag on the ruler to loop a section (it snaps to bars or beats; hold Shift for no snap), slow it down to 50% without changing pitch, and turn on a click that follows the song's own beat. Keys: L loop on/off, A/B loop start/end at the playhead, [ and ] speed, C click.
 - **Export:** your current mix as one stereo file (e.g. "everything but guitar"), or stem files, as 24-bit WAV or FLAC, for the whole song or a time range. Files go to the song's `exports` folder.
 
-To update: `git pull`, then `uv run cbl-stems app` again (it installs anything new by itself).
+To update: stop the app (Ctrl+C), `git pull`, then `uv run cbl-stems app` again (it installs anything new by itself). If the app is updated while running, the page tells you to restart it.
 
 ## Command line
 

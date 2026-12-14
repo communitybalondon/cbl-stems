@@ -35,6 +35,12 @@ export default function App() {
         </div>
       )}
       {infoError && <div className="banner error">Couldn't read engine info: {infoError}</div>}
+      {info?.restart_needed && (
+        <div className="banner error">
+          CBL Stems was updated while it was running. In Terminal, stop it (Ctrl+C) and start it again with{" "}
+          <code>uv run cbl-stems app</code>, then reload this page. Until then, buttons may do the wrong thing.
+        </div>
+      )}
       {songSlug ? (
         <SongView key={songSlug} slug={songSlug} info={info} jobs={jobs} />
       ) : (
