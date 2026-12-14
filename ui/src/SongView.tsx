@@ -24,6 +24,7 @@ import {
   type Song,
   type StemSettings,
 } from "./api";
+import CifraPanel from "./CifraPanel";
 import ExportDialog from "./ExportDialog";
 import { Player, computePeaks, dbToGain, type Loop } from "./player";
 import { ChordStrip, Ruler } from "./Ruler";
@@ -141,6 +142,7 @@ export default function SongView({ slug, info, jobs }: Props) {
           practice={practice}
           setPractice={setPractice}
           onExport={() => setExportOpen(true)}
+          jobs={jobs}
         />
       ) : (
         !job && (
@@ -198,9 +200,10 @@ type MixdeskProps = {
   practice: PracticeSettings;
   setPractice: Dispatch<SetStateAction<PracticeSettings>>;
   onExport: () => void;
+  jobs: Job[];
 };
 
-function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, practice, setPractice, onExport }: MixdeskProps) {
+function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, practice, setPractice, onExport, jobs }: MixdeskProps) {
   const playerRef = useRef<Player | null>(null);
   const [loadedStems, setLoadedStems] = useState<string[]>([]);
   const [loadError, setLoadError] = useState("");
@@ -811,6 +814,19 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
             title="Move along the song"
           />
         </div>
+      )}
+
+      {analysis && (
+        <CifraPanel
+          slug={slug}
+          jobs={jobs}
+          position={position}
+          offset={run.start || 0}
+          transpose={practice.transpose}
+          capo={practice.capo}
+          setCapo={(n) => setPractice((p) => ({ ...p, capo: n }))}
+          onSeek={seek}
+        />
       )}
 
       <footer className="song-footer muted small-text">

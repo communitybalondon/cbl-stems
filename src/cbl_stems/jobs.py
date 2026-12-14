@@ -30,7 +30,8 @@ class Job:
     slug: str
     title: str
     model_id: str | None
-    kind: str = "separate"               # "separate" or "analyse"
+    kind: str = "separate"               # "separate", "analyse" or "lyrics"
+    language: str | None = None          # lyrics: "pt", "en"... (None = detect)
     device: str = "auto"
     stems: list[str] | None = None       # stems to keep (None = all)
     state: str = "queued"                # queued, running, done, failed, cancelled
@@ -64,6 +65,14 @@ def real_work(job: Job, progress, should_cancel, log) -> str:
         from . import analysis
 
         analysis.analyse(job.slug, job.device, progress=progress, should_cancel=should_cancel, log=log)
+        return ""
+    if job.kind == "lyrics":
+        from . import cifra, lyrics
+
+        lyrics.transcribe_in_subprocess(job.slug, job.language, progress=progress, should_cancel=should_cancel, log=log)
+        old = cifra.read(job.slug)
+        if not (old and old.get("edited")):   # never overwrite chords you've corrected
+            cifra.build(job.slug)
         return ""
     return real_separation(job, progress, should_cancel, log)
 
@@ -102,14 +111,14 @@ class JobManager:
 
     # --- used by the web server ---------------------------------------------
     def submit(self, slug: str, model_id: str | None, device: str = "auto", stems: list[str] | None = None,
-               kind: str = "separate") -> Job:
-        if kind not in ("separate", "analyse"):
+               kind: str = "separate", language: str | None = None) -> Job:
+        if kind not in ("separate", "analyse", "lyrics"):
             raise ValueError(f"Unknown job kind '{kind}'")
         folder = library.song_dir(slug)  # raises if the song doesn't exist
         title = library.song_summary(folder)["title"]
         with self._lock:
             job = Job(id=next(self._ids), slug=slug, title=title, model_id=model_id, device=device,
-                      stems=list(stems) if stems else None, kind=kind)
+                      stems=list(stems) if stems else None, kind=kind, language=language)
             self._jobs.append(job)
             self._changed()
             self._wake.notify_all()
@@ -183,11 +192,11 @@ class JobManager:
                 with self._lock:
                     if text.startswith("Device: "):
                         job.device_name = job.device_name or text.removeprefix("Device: ")
-                    elif text.startswith(("Chunk ", "Finding the beats")):  # just before the slow part starts
-                        job.message = "Separating" if text.startswith("Chunk") else "Finding the beats"
+                    elif text.startswith(("Chunk ", "Finding the beats", "Listening")):  # just before the slow part
+                        job.message = "Separating" if text.startswith("Chunk") else text.split(" (")[0]
                         if job.progress_started_at is None:  # the time-left estimate counts from here
                             job.progress_started_at = time.time()
-                    elif text.startswith(("Loading", "Out of memory", "Downloading", "Finding", "Working")):
+                    elif text.startswith(("Loading", "Out of memory", "Downloading", "Finding", "Working", "Listening")):
                         job.message = text
                     self._changed()
 

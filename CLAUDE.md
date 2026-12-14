@@ -5,7 +5,8 @@ A RipX-style tool that runs on your own computer. You load a song and it is sepa
 - mix the stems (volume / mute / solo / pan),
 - see the **BPM, beat grid and key**,
 - see the **notes each stem plays on a scrolling piano roll**, to learn parts,
-- slow down and loop sections for practice,
+- slow down and loop sections for practice, and change the key,
+- make a **cifra** (chord chart: lyrics with the chords above) as a PDF or text,
 - export the stems and mixes.
 
 The owner is a live sound engineer, not a full-time developer. He uses it to learn parts and to prepare songs and chords for the worship team. Keep the code simple and readable, avoid clever abstractions, and explain decisions briefly in plain language. **Separation and analysis run 100% locally. No cloud processing.**
@@ -37,7 +38,7 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 - **UI:** Vite + React + TypeScript (same as CBL Loops). HTML Canvas for waveforms and the piano roll. Web Audio API for playback.
 - **Time-stretch for practice speed:** Signalsmith Stretch (MIT, npm `signalsmith-stretch`, runs in an AudioWorklet). One node with 2 channels per stem. The same library can do pitch-shift later for key change.
 
-## Code map (M2)
+## Code map (M3)
 ```
 src/cbl_stems/
   cli.py          command line: app, info, models, download, separate, analyse, add-model, set-default
@@ -49,6 +50,10 @@ src/cbl_stems/
   beats.py        Beat This! wrapper: our own log-mel (no torchaudio), chunked inference, grid clean-up (DP + bar Viterbi)
   beat_this/      Beat This! model + post-processing, copied (MIT, commit b95c8ab); stable, so not a submodule
   chords.py       chord detection on the beat grid (chroma templates + bass + Viterbi), v1
+  music.py        note/key/chord names and transposition (same rules as ui/src/music.ts)
+  lyrics.py       lyrics with word times: faster-whisper on the vocals stem (run in a child process),
+                  and lining up pasted lyrics with the sung words
+  cifra.py        cifra.json (chords placed on words) + plain text + A4 PDF (reportlab)
   web/            the BUILT browser app (committed, so users don't need Node)
   separate.py     chunked inference (demix) + a full file-in/stems-out job + run.json report
   msst_bridge.py  builds a model from vendor/msst; safe weight loading
@@ -63,7 +68,8 @@ tests/                 pytest (no model weights needed)
 ui/                    browser app source (Vite + React + TS); `npm run build` writes src/cbl_stems/web
   src/player.ts        Web Audio playback: buffer sources at 100%, one 12-channel Signalsmith Stretch node
                        otherwise; A-B loop; click scheduler (in a Worker tick) on the beat grid
-  src/Library.tsx, SeparateDialog.tsx, SongView.tsx, Ruler.tsx (bars + chords), Waveform.tsx, ExportDialog.tsx
+  src/Library.tsx, SeparateDialog.tsx, SongView.tsx, Ruler.tsx (bars + chords), Waveform.tsx, ExportDialog.tsx,
+  CifraPanel.tsx (cifra view/editor), music.ts (transposition)
 ```
 
 ### How the app fits together
@@ -71,7 +77,11 @@ ui/                    browser app source (Vite + React + TS); `npm run build` w
 - Stems are fetched as FLAC and decoded by the browser (`/api/songs/<slug>/runs/<run>/<stem>.flac`); `.wav` is a fallback for browsers that can't decode FLAC.
 - The player undoes the run's `gain_db`. Faders go from -60 dB (= off) to +6 dB; pan uses Web Audio's StereoPannerNode, and `export.apply_pan` copies its maths so exports match what you hear.
 - Analysis times are song times; a test-excerpt run is shifted by its start (`run.start`) in the UI.
-- Practice settings (loop, snap, speed, click) live in `project.json` under `ui`.
+- Practice settings (loop, snap, speed, key change, click, metre, capo) live in `project.json` under `ui`.
+- Key change: the player uses the Signalsmith node whenever speed ≠ 100% or key ≠ 0; exports use the
+  same library in Python (`python-stretch`), all stems in one multichannel pass.
+- Cifra: `lyrics.json` (Whisper words + any pasted lyrics) and `cifra.json` (chords in the ORIGINAL key;
+  transpose/capo applied when shown or exported). Edits set `"edited": true`; only Rebuild replaces them.
 - **After changing anything in `ui/`, run `npm run build` and commit `src/cbl_stems/web`** (the owner only does `git pull` + `uv run cbl-stems app`).
 
 ## Model registry
@@ -101,7 +111,9 @@ data/library/<song-slug>/
   source.<ext>              original file, untouched
   stems/<model-id>/<stem>.flac   24-bit FLAC; runs from several models can sit side by side
   stems/<model-id>/run.json      model, device, timings, gain_db, residual_db
-  analysis.json             beats, downbeats, beat numbers, BPM summary, key (+ confidence), chords   (M2)
+  analysis.json             beats, downbeats, beat numbers, BPM summary, key (+ confidence), chords, metres   (M2)
+  lyrics.json               words with times (Whisper), pasted lyrics                     (M3)
+  cifra.json                chord chart: sections, lines, words with chords, interludes   (M3)
   notes/<stem>.json         note events: start, end, pitch, velocity/confidence          (M3)
   notes/<stem>.mid          optional MIDI export                                         (M3)
   project.json              mixer settings, loops/markers, chosen model run, UI state     (M1)
@@ -136,13 +148,13 @@ Choose the compute device, the library folder, the models folder, and the defaul
 - **M0, engine spike (CLI only):** separate one song with BS-RoFormer SW on the Mac (MPS) and on CPU, and write FLAC stems. Record the timings in NOTES.md. Then repeat on Windows with CUDA. *Acceptance:* the stems sound right, and the CPU path completes.
 - **M1, player:** library, import, separation job with progress, song view with stem lanes, mixer, transport, and stem/mix export. *(Built 14 Dec 2026; see NOTES.md for the Mac checklist.)*
 - **M2, analysis + practice:** beat grid/downbeats, BPM, key, bar/beat ruler, snap-to-beat A–B loop, and speed change without pitch change. Chord detection (v1) was pulled in from "Future" at the owner's request. *(Built 14 Dec 2026; see NOTES.md.)*
-- **M3, piano roll:** per-stem transcription, the scrolling piano roll synced to playback, scale highlighting, and MIDI export.
-- **M4, model manager:** registry UI, download/verify/add/delete, per-job model choice, keeping runs from several models for A/B comparison, and HTDemucs support (needs the `demucs` package).
-- **M5, packaging for the team:** a one-click Mac app and Windows installer (the engine runs in the background and the UI opens in the browser), plus first-run model download.
+- **M3, key change + cifra** (added by the owner, 14 Dec 2026): transpose in the player and in exports; lyrics from the vocals stem (Whisper) or pasted, chords placed above the words, editable, capo, PDF + text. *(Built 14 Dec 2026; see NOTES.md.)*
+- **M4, piano roll:** per-stem transcription, the scrolling piano roll synced to playback, scale highlighting, and MIDI export.
+- **M5, model manager:** registry UI, download/verify/add/delete, per-job model choice, keeping runs from several models for A/B comparison, and HTDemucs support (needs the `demucs` package).
+- **M6, packaging for the team:** a one-click Mac app and Windows installer (the engine runs in the background and the UI opens in the browser), plus first-run model download.
 
 ### Future (not planned yet)
-- **Render key/BPM changes** into exported stems (pitch-shift and time-stretch, offline and high quality).
-- **Better chords:** a trained chord model if v1 isn't good enough, and a printable chord sheet (useful for preparing team chord sheets).
+- **Better chords:** a trained chord model if v1 isn't good enough (owner: chords a bit early in places, some wrong).
 - **Chained models:** split drums into kick/snare/toms/cymbals, and vocals into lead and backing.
 - **In-browser "team edition":** a page hosted on the church site that runs ONNX-converted models with WebGPU, so there is nothing to install. The trade-off is that each new model needs converting before it works.
 

@@ -2,7 +2,7 @@
 
 A local, RipX-style stem separator and practice tool for church use. Songs are split into vocals, bass, drums, guitar, piano and other on your own computer, then played back in a mixer in your browser, with the beat grid, BPM, key and chords, loops, slow-down and a click. A piano roll comes next.
 
-**Status: M2, analysis + practice.** Import songs, separate them, play the stems with volume/pan/mute/solo, see bars, BPM, key and chords, loop sections and slow them down, and export stems or your own mix. The full plan is in [CLAUDE.md](CLAUDE.md), and progress is tracked in [NOTES.md](NOTES.md).
+**Status: M3, key change + cifra.** Import songs, separate them, play the stems with volume/pan/mute/solo, see bars, BPM, key and chords, loop sections, slow them down or change the key, make a cifra (lyrics with chords) as PDF or text, and export stems or your own mix. The full plan is in [CLAUDE.md](CLAUDE.md), and progress is tracked in [NOTES.md](NOTES.md).
 
 ## Install (once)
 
@@ -38,6 +38,8 @@ Your browser opens at `http://127.0.0.1:8765`. Keep the Terminal window open whi
 - **Song view:** one lane per stem with volume, pan, mute (M) and solo (S; alt-click solos just that one). Click a waveform to jump there. Zoom with − / + / Fit by the ruler, the + − 0 keys, or pinch / Cmd+scroll; scroll sideways to move along the song. Keys: Space play/pause, Home back to start, ← → 5 seconds, E export. Mixer settings are saved with the song.
 - **Analysis** (runs by itself after separating): bars and beats, BPM, time signature, key and chords. The first analysis downloads the beat tracker (80 MB, once).
 - **Practice:** drag on the ruler to loop a section (it snaps to bars or beats; hold Shift for no snap), slow it down to 50% without changing pitch, and turn on a click that follows the song's own beat. Keys: L loop on/off, A/B loop start/end at the playhead, [ and ] speed, C click.
+- **Key change:** − / + next to Key (or the , and . keys), up to 6 semitones either way; the key, chords and cifra follow.
+- **Cifra:** under the lanes. *Find lyrics* listens to the vocals stem (the first time it downloads the lyrics model, about 1.6 GB); or *Paste lyrics* with your own lines and `[Refrão]` headings. Chords appear above the words; *Edit chords* to fix them, *Capo* for guitar shapes, then *PDF* or *Copy text*.
 - **Export:** your current mix as one stereo file (e.g. "everything but guitar"), or stem files, as 24-bit WAV or FLAC, for the whole song or a time range. Files go to the song's `exports` folder.
 
 To update: stop the app (Ctrl+C), `git pull`, then `uv run cbl-stems app` again (it installs anything new by itself). If the app is updated while running, the page tells you to restart it.
@@ -88,5 +90,6 @@ While developing, `npm run dev` gives live reload at http://localhost:5173 (with
 - App code: MIT.
 - `vendor/msst`: [ZFTurbo/Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training) (MIT).
 - `src/cbl_stems/beat_this`: [Beat This!](https://github.com/CPJKU/beat_this) (CPJKU, MIT; code and weights).
-- Speed change in the browser: [Signalsmith Stretch](https://signalsmith-audio.co.uk/code/stretch/) (MIT).
+- Speed and key change: [Signalsmith Stretch](https://signalsmith-audio.co.uk/code/stretch/) (MIT), in the browser and via [python-stretch](https://github.com/gregogiudici/python-stretch) (MIT) for exports.
+- Lyrics: [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (MIT) with OpenAI's Whisper large-v3-turbo weights (MIT). PDF: [ReportLab](https://www.reportlab.com/) (BSD).
 - **Model weights have their own licences** (see `cbl-stems models`). Several are non-commercial only. That's fine for church use, but don't build anything commercial on them.

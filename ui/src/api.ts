@@ -81,10 +81,11 @@ export type PracticeSettings = {
   click_db: number;
   metre: string | null; // the time signature chosen by hand (null = the detected one)
   transpose: number; // key change in semitones
+  capo: number; // for the cifra's chord shapes
 };
 
 export function defaultPractice(): PracticeSettings {
-  return { loop: null, loop_on: false, snap: "bar", speed: 1, click_on: false, click_db: -6, metre: null, transpose: 0 };
+  return { loop: null, loop_on: false, snap: "bar", speed: 1, click_on: false, click_db: -6, metre: null, transpose: 0, capo: 0 };
 }
 
 export type StemSettings = { volume_db: number; pan: number; mute: boolean; solo: boolean };
@@ -115,7 +116,7 @@ export type Job = {
   slug: string;
   title: string;
   model_id: string | null;
-  kind: "separate" | "analyse";
+  kind: "separate" | "analyse" | "lyrics";
   device: string;
   stems: string[] | null;
   state: "queued" | "running" | "done" | "failed" | "cancelled";
@@ -161,6 +162,8 @@ export const api = {
   separate: (slugs: string[], model_id: string, device: string, stems: string[] | null) =>
     call<{ added: number[] }>("POST", "/api/jobs", { slugs, model_id, device, stems }),
   analyse: (slugs: string[]) => call<{ added: number[] }>("POST", "/api/jobs", { slugs, kind: "analyse" }),
+  pasteLyrics: (slug: string, text: string) =>
+    call<{ needs_transcription: boolean }>("POST", `/api/songs/${enc(slug)}/lyrics`, { text }),
   cancelJob: (id: number) => call<{ cancelled: boolean }>("DELETE", `/api/jobs/${id}`),
   export: (slug: string, body: object) => call<ExportResult>("POST", `/api/songs/${enc(slug)}/export`, body),
   reveal: (slug: string, file: string) => call<{ ok: boolean }>("POST", `/api/songs/${enc(slug)}/reveal`, { file }),

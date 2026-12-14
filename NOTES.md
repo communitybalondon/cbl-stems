@@ -1,6 +1,26 @@
 # NOTES
 
-## Where we are: M2 (analysis + practice) built, waiting on the owner's Mac test
+## Where we are: M3 (key change + cifra) built, waiting on the owner's Mac test
+
+M2 was tested on the Mac and works (owner: chords useful but some a bit early / a few wrong: leave for now; slow-down, click, zoom, 6/8 good).
+Milestones renumbered: M3 = key change + cifra (owner's request), M4 = piano roll, M5 = model manager, M6 = packaging.
+
+### M3 done (14 Dec 2026)
+- **Key change** −6…+6 semitones (keys , and . or the Key −/+ buttons), together with speed. The player switches to the Signalsmith node whenever speed ≠ 100% or key ≠ 0. Key, chord strip, current chord and cifra are shown in the new key, spelled for it (`music.ts` / `music.py`). Checked in headless Chrome with test tones: +2 → 494 Hz from 440, −5 → 330 Hz, also at 85% speed and after stop/play.
+- **Exports in the new key/speed** (Export dialog: "use the player's settings"): `export.retune` with `python-stretch` (Signalsmith's own Python wrapper, MIT), all stems in one multichannel pass so they still line up. Test: +2 st / 80% gives 494 Hz and a 25% longer file; stems identical in timing.
+- **Lyrics** (`lyrics.py`): faster-whisper `large-v3-turbo` (int8 on the CPU on Macs; CUDA if available) on the **vocals stem**, word timestamps, VAD on, no conditioning on previous text (songs repeat). Model downloaded into `data/models/whisper/` on first use (~1.6 GB). Runs in a **child process** (`python -m cbl_stems.lyrics`): CTranslate2 and PyTorch both ship OpenMP and can crash together on macOS; also frees the model's memory. **Not tested with the real model yet** (Hugging Face is blocked from Claude's workspace).
+- **Pasted lyrics:** "[Refrão]"-style lines become headings, blank lines verse breaks. Words are lined up with what Whisper heard (difflib on accent-free lower-case words); unmatched words get times in between.
+- **Cifra** (`cifra.py`): each chord change goes on the word sung at that moment (a chord up to 0.35 s early still counts), chords up to 1.2 s before a line go on its first word, earlier ones become an interlude `| A | E |`. The chord playing when a verse starts is always shown. Plain text (chords padded so they never overlap) and A4 PDF (reportlab; chords bold, amber).
+- **Cifra panel** under the lanes: Find lyrics (language: detect / pt / en / es), Paste lyrics, follows playback (current line highlighted, scrolls), click a word to play from there; Edit chords mode (click a word or interlude, type chords as shown: they're stored in the original key); Capo 0–7 (shows the chord shapes); Copy text; PDF; Rebuild (asks first if edited).
+- New dependencies: python-stretch, faster-whisper, reportlab. **uv.lock needs updating on the Mac** (the first `uv run` does it; commit it).
+
+### Owner's checklist for M3 (on the Mac)
+1. Ctrl+C, `uv run cbl-stems app` (installs the new packages, updates uv.lock).
+2. Key: play a song, press . and , : does it sound right and stay in sync? Any artefacts on vocals?
+3. Cifra: on a separated song, choose the language, **Find lyrics** (first time downloads ~1.6 GB). Time it. How good are the words? Then paste the real lyrics and check the chords land on the right words.
+4. PDF and Copy text: check the layout; try a capo.
+5. Export a mix at +2 and 85%: does it match what you heard?
+
 
 ### M2 done (14 Dec 2026)
 - **Beat grid:** Beat This! (CPJKU, MIT), copied into `src/cbl_stems/beat_this/` (model + post-processing only). Its spectrogram needed torchaudio; `beats.log_mel` does the same with plain PyTorch and matches torchaudio exactly (test). Weights: `data/models/beat-this/final0.ckpt` (80 MB, downloaded on first use, sha256 recorded).
@@ -41,7 +61,7 @@
 4. Chords: how close are they? Note the wrong ones (a chord sheet for comparison helps).
 5. Key check: a few songs with known keys, `uv run --with essentia cbl-stems analyse "song" --compare-key`, so we keep the most accurate method.
 
-### Next: M3 (piano roll)
+### Next: M4 (piano roll)
 Per-stem note transcription, the scrolling piano roll synced to playback, scale highlighting, MIDI export. Plan it with the owner first.
 
 ---

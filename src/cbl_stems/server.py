@@ -41,8 +41,9 @@ class Strict(BaseModel):
 
 class JobRequest(Strict):
     slugs: list[str]
-    kind: str = "separate"      # or "analyse"
+    kind: str = "separate"      # or "analyse", "lyrics"
     model_id: str | None = None
+    language: str | None = None  # lyrics only
     device: str = "auto"
     stems: list[str] | None = None
 
@@ -57,6 +58,14 @@ class ExportRequest(Strict):
     end: float | None = None
     semitones: float = 0       # key change
     speed: float = 1.0         # speed change, pitch kept
+
+
+class LyricsRequest(Strict):
+    text: str
+
+
+class CifraSave(Strict):
+    blocks: list[dict]
 
 
 class RevealRequest(Strict):
@@ -203,7 +212,8 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
             if app.state.jobs.active_for(slug):
                 continue  # already queued or running
             try:
-                added.append(app.state.jobs.submit(slug, req.model_id, req.device, req.stems, kind=req.kind).id)
+                added.append(app.state.jobs.submit(slug, req.model_id, req.device, req.stems, kind=req.kind,
+                                                   language=req.language).id)
             except KeyError as e:
                 raise _not_found(e)
             except ValueError as e:
@@ -234,6 +244,92 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
 
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    # --- lyrics and cifra ------------------------------------------------------
+    @app.get("/api/songs/{slug}/cifra")
+    def get_cifra(slug: str):
+        from . import cifra as cf
+        from . import lyrics as ly
+
+        try:
+            library.song_dir(slug)
+        except KeyError as e:
+            raise _not_found(e)
+        lyr = ly.read(slug) or {}
+        return {
+            "cifra": cf.read(slug),
+            "has_words": bool(lyr.get("words")),
+            "language": lyr.get("language"),
+            "pasted_text": lyr.get("pasted_text", ""),
+            "model_installed": (ly.model_dir() / "model.bin").is_file(),
+        }
+
+    @app.post("/api/songs/{slug}/lyrics")
+    def paste_lyrics(slug: str, req: LyricsRequest):
+        """Save lyrics typed/pasted by the user; if the sung words are known, rebuild the cifra now."""
+        from . import cifra as cf
+        from . import lyrics as ly
+
+        try:
+            library.song_dir(slug)
+        except KeyError as e:
+            raise _not_found(e)
+        lyr = ly.read(slug) or {"version": 1, "words": [], "lines": []}
+        lyr["pasted_text"] = req.text.strip()
+        ly.write(slug, lyr)
+        if lyr.get("words"):
+            return {"cifra": cf.build(slug), "needs_transcription": False}
+        return {"cifra": None, "needs_transcription": True}
+
+    @app.put("/api/songs/{slug}/cifra")
+    def save_cifra(slug: str, req: CifraSave):
+        from . import cifra as cf
+
+        current = cf.read(slug)
+        if not current:
+            raise HTTPException(404, "No cifra for this song yet.")
+        current["blocks"] = req.blocks
+        current["edited"] = True
+        cf.save(slug, current)
+        return current
+
+    @app.post("/api/songs/{slug}/cifra/rebuild")
+    def rebuild_cifra(slug: str):
+        from . import cifra as cf
+
+        try:
+            return cf.build(slug)
+        except KeyError as e:
+            raise _not_found(e)
+        except RuntimeError as e:
+            raise HTTPException(400, str(e))
+
+    def _cifra_or_404(slug: str) -> dict:
+        from . import cifra as cf
+
+        try:
+            c = cf.read(slug)
+        except KeyError as e:
+            raise _not_found(e)
+        if not c:
+            raise HTTPException(404, "No cifra for this song yet.")
+        return c
+
+    @app.get("/api/songs/{slug}/cifra.pdf")
+    def cifra_pdf(slug: str, transpose: int = 0, capo: int = 0, download: bool = False):
+        from . import cifra as cf
+
+        c = _cifra_or_404(slug)
+        name = export.safe_filename(f"{c.get('title') or slug} - cifra") + ".pdf"
+        disposition = "attachment" if download else "inline"
+        return Response(cf.render_pdf(c, transpose, capo), media_type="application/pdf",
+                        headers={"Content-Disposition": f"{disposition}; filename*=UTF-8''{_quote(name)}"})
+
+    @app.get("/api/songs/{slug}/cifra.txt")
+    def cifra_text(slug: str, transpose: int = 0, capo: int = 0):
+        from . import cifra as cf
+
+        return Response(cf.render_text(_cifra_or_404(slug), transpose, capo), media_type="text/plain; charset=utf-8")
 
     # --- export -------------------------------------------------------------
     @app.post("/api/songs/{slug}/export")
@@ -280,6 +376,12 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
                     "Run <code>npm install && npm run build</code> in the <code>ui</code> folder.</p>")
 
     return app
+
+
+def _quote(name: str) -> str:
+    from urllib.parse import quote
+
+    return quote(name)
 
 
 def free_port(preferred: int) -> int:
