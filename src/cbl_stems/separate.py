@@ -271,7 +271,11 @@ def separate_file(
     gain_db = float(20 * np.log10(gain))
 
     song_folder = song_folder or default_song_folder(input_file)
-    out_dir = song_folder / "stems" / model_entry.id
+    # A test on part of the song must never overwrite the full-song stems.
+    run_name = model_entry.id
+    if start or duration:
+        run_name += f"__excerpt-{start:g}s-{audio_seconds:.0f}s"
+    out_dir = song_folder / "stems" / run_name
     out_dir.mkdir(parents=True, exist_ok=True)
     source_copy = song_folder / f"source{input_file.suffix.lower()}"
     if not source_copy.exists():

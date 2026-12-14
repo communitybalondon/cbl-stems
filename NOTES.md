@@ -17,7 +17,15 @@
 
 The stems looked right: bass in the bass stem, kick/hats in drums, pads in other, and silent vocals (there were none). That machine is very slow; your Macs and PCs will be much faster. BS-RoFormer SW could not be downloaded there (Hugging Face is blocked from that workspace), so **its first real test is on your Mac**.
 
-### Next: run these on the Mac (M4 Pro)
+### Mac results (14 Dec 2026): BS-RoFormer SW works on MPS and CPU
+Song: "Falai Pelas Montanhas" (IBAB), MP3, 274.5 s. Owner's verdict: the stems sound about the same as MVSEP's results.
+- Apple GPU: 123.5 s for the whole song (2.2x real time). Residual -32.3 dB.
+- CPU (10 threads): 125 s for 60 s (0.48x real time), so a full song takes about 10 min. Residual -33.6 dB.
+- Both runs turned the stems down 1.8 dB to avoid clipping (working as designed).
+- Fixed after this test: a `--duration`/`--start` test used to overwrite the full-song stems. Excerpts now go to `stems/<model-id>__excerpt-<start>s-<length>s/`.
+- Still to do for M0: the Windows CUDA + CPU runs.
+
+### How the Mac test was run
 ```bash
 uv run cbl-stems info
 uv run cbl-stems download                                   # BS-RoFormer SW, ~700 MB
@@ -28,8 +36,8 @@ Then listen to the stems and fill in the table below. Use a real worship song wi
 
 | Machine | Device | Model | Song length | Time | Speed | Residual | Notes |
 |---|---|---|---|---|---|---|---|
-| Mac M4 Pro | mps | bs-roformer-sw | | | | | |
-| Mac M4 Pro | cpu | bs-roformer-sw | 60 s | | | | |
+| Mac M4 Pro | mps | bs-roformer-sw | 274.5 s | 123.5 s | 2.22x | -32.3 dB | sounds like MVSEP |
+| Mac M4 Pro | cpu (10 threads) | bs-roformer-sw | 60 s | 125.0 s | 0.48x | -33.6 dB | |
 | Windows | cuda (RTX 2080) | bs-roformer-sw | | | | | |
 | Windows | cpu | bs-roformer-sw | 60 s | | | | |
 
