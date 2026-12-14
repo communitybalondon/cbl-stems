@@ -246,7 +246,12 @@ textarea { width: 100%; font: inherit; font-size: 14px; color: var(--text); back
 .stem-chip.on { background: color-mix(in srgb, var(--c) 30%, var(--panel-2)); border-color: var(--c); }
 .pr-info { font-size: 12.5px; color: var(--accent); font-variant-numeric: tabular-nums; }
 .pr-empty { padding: 0 16px 14px; }
-.pr-scroll { max-height: 460px; overflow-y: auto; border-top: 1px solid var(--line); }
+.pr-scroll { overflow-y: auto; border-top: 1px solid var(--line); }
+.pr-resize { height: 7px; cursor: ns-resize; border-top: 1px solid var(--line); background: rgba(255,255,255,0.02); }
+.pr-resize:hover { background: rgba(255,255,255,0.08); }
+.pr-vzoom { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
+.pr-vzoom input[type="range"] { width: 90px; }
+button.zb.fit.on { color: var(--accent); border-color: var(--accent); }
 .pr-body { display: grid; position: relative; }
 .pr-side { display: flex; justify-content: flex-end; border-right: 1px solid var(--line); }
 .pr-roll { position: relative; cursor: pointer; }
