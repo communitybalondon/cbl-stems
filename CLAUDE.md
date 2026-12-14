@@ -22,7 +22,7 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 - **Tempo:** detect a **beat grid with downbeats** (handles drifting/live tempo). BPM is shown as a summary, and loops/selection snap to beats/bars.
 - **Practice features are in v1:** variable playback speed without pitch change, A–B loop, mute/solo.
 - **Not in scope:** any link to the song database / Supabase.
-- **Code lives on the owner's GitHub** (`reyffer/cbl-stems`).
+- **Code lives on the church GitHub account** (`communitybalondon/cbl-stems`).
 
 ## Stack
 - **Engine:** Python 3.11–3.13, managed with `uv`. In M1: FastAPI for HTTP, plus Server-Sent Events or WebSocket for job progress. PyTorch for the models.

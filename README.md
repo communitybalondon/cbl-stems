@@ -11,7 +11,7 @@ You need **git** and **uv** (uv is a fast Python installer).
 **Mac**
 ```bash
 brew install uv ffmpeg          # ffmpeg is optional: lets it open .m4a / video files
-git clone --recursive https://github.com/reyffer/cbl-stems.git
+git clone --recursive https://github.com/communitybalondon/cbl-stems.git
 cd cbl-stems
 uv sync
 ```
@@ -19,7 +19,7 @@ uv sync
 **Windows** (PowerShell)
 ```powershell
 winget install astral-sh.uv Gyan.FFmpeg
-git clone --recursive https://github.com/reyffer/cbl-stems.git
+git clone --recursive https://github.com/communitybalondon/cbl-stems.git
 cd cbl-stems
 uv sync
 ```
