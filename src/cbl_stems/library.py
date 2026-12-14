@@ -168,6 +168,11 @@ def _stem_sort_key(name: str) -> tuple[int, str]:
     return (STEM_ORDER.index(name) if name in STEM_ORDER else len(STEM_ORDER), name)
 
 
+def _excerpt_start(run_name: str) -> float:
+    m = re.search(r"__excerpt-([\d.]+)s-", run_name)
+    return float(m.group(1)) if m else 0.0
+
+
 def list_runs(folder: Path) -> list[dict]:
     """Every separation run of a song that has at least one stem file."""
     runs = []
@@ -189,6 +194,8 @@ def list_runs(folder: Path) -> list[dict]:
             "model_id": info.get("model_id", run_dir.name.split("__")[0]),
             "model_name": info.get("model_name", run_dir.name),
             "excerpt": "__excerpt-" in run_dir.name,
+            # where the excerpt starts in the song (the beat grid is for the whole song)
+            "start": _excerpt_start(run_dir.name),
             "stems": sorted(files, key=_stem_sort_key),
             "sample_rate": info.get("sample_rate", 44100),
             "gain_db": info.get("gain_db", 0.0),
@@ -214,8 +221,19 @@ def chosen_run(project: dict, runs: list[dict]) -> str | None:
     return names[0] if names else None
 
 
+def read_analysis(folder: Path) -> dict | None:
+    p = folder / "analysis.json"
+    if not p.is_file():
+        return None
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None
+
+
 def song_summary(folder: Path) -> dict:
     project = read_project(folder)
+    analysis = read_analysis(folder)
     runs = list_runs(folder)
     src = source_file(folder)
     source = project.get("source") or {}
@@ -232,6 +250,13 @@ def song_summary(folder: Path) -> dict:
         "duration": duration,
         "runs": runs,
         "run": chosen_run(project, runs),
+        # Just the headline numbers here; song_details() adds the full beat grid.
+        "analysis": None if not analysis else {
+            "bpm": (analysis.get("tempo") or {}).get("bpm"),
+            "steady": (analysis.get("tempo") or {}).get("steady"),
+            "time_signature": (analysis.get("tempo") or {}).get("time_signature"),
+            "key": (analysis.get("key") or {}).get("name"),
+        },
         "modified": max((p.stat().st_mtime for p in [folder, *folder.glob("stems/*")]), default=0),
     }
 
@@ -246,6 +271,7 @@ def song_details(slug: str) -> dict:
     folder = song_dir(slug)
     out = song_summary(folder)
     out["project"] = read_project(folder)
+    out["analysis_full"] = read_analysis(folder)
     return out
 
 

@@ -12,6 +12,11 @@ from .conftest import write_wav
 
 
 def fake_separation(job, progress, should_cancel, log):
+    if job.kind == "analyse":
+        (library.song_dir(job.slug) / "analysis.json").write_text(json.dumps({
+            "tempo": {"bpm": 72.0, "steady": True, "time_signature": "4/4"}, "key": {"name": "G major"},
+            "beats": [0.5, 1.33], "downbeats": [0.5]}))
+        return ""
     log("Device: Test device")
     log("Chunk 10.0 s, overlap x2, batch 1")
     run_dir = library.song_dir(job.slug) / "stems" / "fake"
@@ -47,13 +52,20 @@ def test_import_separate_and_open(client, tmp_path):
     r = client.post("/api/jobs", json={"slugs": [slug], "stems": ["vocals", "drums"]})
     assert r.json()["added"] == [1]
     assert client.jobs.wait_idle()
-    job = client.get("/api/jobs").json()[0]
+    job, follow_up = client.get("/api/jobs").json()
     assert job["state"] == "done" and job["device_name"] == "Test device" and job["progress"] == 1.0
+    assert follow_up["kind"] == "analyse" and follow_up["state"] == "done"   # analysed straight after
 
     song = client.get(f"/api/songs/{slug}").json()
     assert song["run"] == "fake"
     assert song["runs"][0]["stems"] == ["vocals", "drums"]
     assert song["project"]["run"] == "fake"
+    assert song["analysis"] == {"bpm": 72.0, "steady": True, "time_signature": "4/4", "key": "G major"}
+    assert song["analysis_full"]["beats"] == [0.5, 1.33]
+
+    r = client.post("/api/jobs", json={"slugs": [slug], "kind": "analyse"})
+    assert r.json()["added"] and client.jobs.wait_idle()
+    assert client.post("/api/jobs", json={"slugs": [slug], "kind": "dance"}).status_code == 400
 
 
 def test_rejects_wrong_file_type(client):

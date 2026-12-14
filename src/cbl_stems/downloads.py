@@ -23,7 +23,8 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
-def _download(url: str, dest: Path) -> None:
+def download_url(url: str, dest: Path) -> None:
+    """Download to dest (resumes a half-finished .part file)."""
     part = dest.with_name(dest.name + ".part")
     have = part.stat().st_size if part.exists() else 0
     req = urllib.request.Request(url, headers={"User-Agent": "cbl-stems"})
@@ -88,7 +89,7 @@ def fetch_file(model: ModelEntry, mf: ModelFile) -> Path:
     for url in mf.urls:
         try:
             print(f"  from {url}")
-            _download(url, dest)
+            download_url(url, dest)
             verify(model, mf, dest)
             return dest
         except (urllib.error.URLError, OSError, RuntimeError) as e:

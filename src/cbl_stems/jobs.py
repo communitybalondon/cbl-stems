@@ -1,4 +1,4 @@
-"""Separation jobs, run one at a time in a background thread.
+"""Separation and analysis jobs, run one at a time in a background thread.
 
 The web server adds jobs here and reads their state; the worker thread does the
 slow work so the app never freezes. Jobs live in memory only: if the app is
@@ -30,6 +30,7 @@ class Job:
     slug: str
     title: str
     model_id: str | None
+    kind: str = "separate"               # "separate" or "analyse"
     device: str = "auto"
     stems: list[str] | None = None       # stems to keep (None = all)
     state: str = "queued"                # queued, running, done, failed, cancelled
@@ -57,8 +58,18 @@ class Job:
         return d
 
 
+def real_work(job: Job, progress, should_cancel, log) -> str:
+    """Do the job: separate the song, or analyse it (both import PyTorch)."""
+    if job.kind == "analyse":
+        from . import analysis
+
+        analysis.analyse(job.slug, job.device, progress=progress, should_cancel=should_cancel, log=log)
+        return ""
+    return real_separation(job, progress, should_cancel, log)
+
+
 def real_separation(job: Job, progress, should_cancel, log) -> str:
-    """Separate the song's source file with the chosen model (imports PyTorch)."""
+    """Separate the song's source file with the chosen model."""
     from . import devices, registry, separate
 
     folder = library.song_dir(job.slug)
@@ -78,8 +89,9 @@ def real_separation(job: Job, progress, should_cancel, log) -> str:
 
 
 class JobManager:
-    def __init__(self, run_fn: RunFn = real_separation):
+    def __init__(self, run_fn: RunFn = real_work, analyse_after_separation: bool = True):
         self._run_fn = run_fn
+        self.analyse_after_separation = analyse_after_separation
         self._jobs: list[Job] = []
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
@@ -89,12 +101,15 @@ class JobManager:
         self._worker.start()
 
     # --- used by the web server ---------------------------------------------
-    def submit(self, slug: str, model_id: str | None, device: str = "auto", stems: list[str] | None = None) -> Job:
+    def submit(self, slug: str, model_id: str | None, device: str = "auto", stems: list[str] | None = None,
+               kind: str = "separate") -> Job:
+        if kind not in ("separate", "analyse"):
+            raise ValueError(f"Unknown job kind '{kind}'")
         folder = library.song_dir(slug)  # raises if the song doesn't exist
         title = library.song_summary(folder)["title"]
         with self._lock:
             job = Job(id=next(self._ids), slug=slug, title=title, model_id=model_id, device=device,
-                      stems=list(stems) if stems else None)
+                      stems=list(stems) if stems else None, kind=kind)
             self._jobs.append(job)
             self._changed()
             self._wake.notify_all()
@@ -168,11 +183,11 @@ class JobManager:
                 with self._lock:
                     if text.startswith("Device: "):
                         job.device_name = job.device_name or text.removeprefix("Device: ")
-                    elif text.startswith("Chunk "):        # printed just before the separation starts
-                        job.message = "Separating"
+                    elif text.startswith(("Chunk ", "Finding the beats")):  # just before the slow part starts
+                        job.message = "Separating" if text.startswith("Chunk") else "Finding the beats"
                         if job.progress_started_at is None:  # the time-left estimate counts from here
                             job.progress_started_at = time.time()
-                    elif text.startswith(("Loading", "Out of memory")):
+                    elif text.startswith(("Loading", "Out of memory", "Downloading", "Finding")):
                         job.message = text
                     self._changed()
 
@@ -180,8 +195,12 @@ class JobManager:
                 run = self._run_fn(job, progress, should_cancel, log)
                 with self._lock:
                     job.state, job.message, job.run, job.progress = "done", "Done", run, 1.0
-                # The newest separation becomes the one the song view plays.
-                library.update_project(job.slug, {"run": run})
+                if job.kind == "separate":
+                    # The newest separation becomes the one the song view plays...
+                    library.update_project(job.slug, {"run": run})
+                    # ...and the song is analysed straight after (beats, BPM, key).
+                    if self.analyse_after_separation:
+                        self.submit(job.slug, None, job.device, kind="analyse")
             except Exception as e:  # noqa: BLE001
                 cancelled = type(e).__name__ == "Cancelled" or job.cancel_requested
                 with self._lock:

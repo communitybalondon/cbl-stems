@@ -5,6 +5,7 @@
     cbl-stems models                    list models and whether they're downloaded
     cbl-stems download [MODEL]          download a model (default model if none given)
     cbl-stems separate SONG [options]   split a song into stems
+    cbl-stems analyse SONG              beats, BPM, key (SONG = a library song name or folder)
     cbl-stems add-model ...             add your own checkpoint + config
     cbl-stems set-default MODEL
 """
@@ -73,6 +74,11 @@ def cmd_models(args) -> int:
 def cmd_download(args) -> int:
     from . import downloads, registry
 
+    if args.model == "beat-this":
+        from . import beats
+
+        print(f"Beat tracker saved at {beats.ensure_checkpoint()}")
+        return 0
     model = registry.load().get(args.model)
     downloads.fetch_model(model)
     return 0
@@ -103,6 +109,52 @@ def cmd_separate(args) -> int:
     print(f"Stems add back to the mix within {report.residual_db:.1f} dB (lower is better; below -20 dB is good).")
     if report.gain_db < 0:
         print(f"Stems were turned down {abs(report.gain_db):.1f} dB to avoid clipping (noted in run.json).")
+    return 0
+
+
+def _find_song(name: str) -> str:
+    """Accept a library folder name, a song title, or a path to a song folder."""
+    from . import library
+
+    p = Path(name).expanduser()
+    if p.is_dir() and (p.parent == library.library_dir()):
+        return p.name
+    songs = library.list_songs()
+    for s in songs:
+        if name in (s["slug"], s["title"]) or library.slugify(name) == s["slug"]:
+            return s["slug"]
+    matches = [s for s in songs if name.lower() in s["title"].lower()]
+    if len(matches) == 1:
+        return matches[0]["slug"]
+    raise KeyError(f"No single song matches '{name}'. Songs: " + ", ".join(s["title"] for s in songs))
+
+
+def cmd_analyse(args) -> int:
+    from . import analysis
+
+    slug = _find_song(args.song)
+    if args.compare_key:
+        audio, source = analysis.key_audio(slug)
+        print(f"Key from {source}:")
+        profile = analysis.chroma_profile(audio)
+        for name in analysis.PROFILES:
+            k = analysis.key_from_profile(profile, name)
+            print(f"  librosa + {name:<10} {k['name']:<10} (confidence {k['confidence']:.2f}, next: {k['alternative']})")
+        try:
+            for prof in ("bgate", "edma", "temperley", "krumhansl"):
+                k = analysis.essentia_key(audio, profile=prof)
+                print(f"  essentia {prof:<16} {k['name']:<10} (strength {k['strength']:.2f})")
+        except ImportError:
+            print("  (Essentia isn't installed. Run with:  uv run --with essentia cbl-stems analyse ... --compare-key)")
+        return 0
+    result = analysis.analyse(slug, args.device, progress=_progress_printer())
+    t, k = result["tempo"] or {}, result["key"]
+    print()
+    print(f"{len(result['beats'])} beats, {len(result['downbeats'])} bars, in {result['seconds']} s on {result['device']}")
+    if t:
+        drift = "steady" if t["steady"] else f"moves between {t['min_bpm']:g} and {t['max_bpm']:g}"
+        print(f"BPM {t['bpm']:g} ({drift}), {t['time_signature']}")
+    print(f"Key {k['name']} (confidence {k['confidence']:.2f}; next: {k['alternative']}) from {k['source']}")
     return 0
 
 
@@ -157,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("models", help="list models").set_defaults(fn=cmd_models)
 
     d = sub.add_parser("download", help="download a model")
-    d.add_argument("model", nargs="?", help="model id (default model if omitted)")
+    d.add_argument("model", nargs="?", help="model id (default model if omitted), or beat-this for the beat tracker")
     d.set_defaults(fn=cmd_download)
 
     s = sub.add_parser("separate", help="split a song into stems")
@@ -170,6 +222,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--chunk-seconds", type=float, help="override chunk length (smaller = less memory)")
     s.add_argument("--overlap", type=int, help="override overlap (2 = default, 4 = smoother but 2x slower)")
     s.set_defaults(fn=cmd_separate)
+
+    an = sub.add_parser("analyse", aliases=["analyze"], help="find beats, BPM and key of a library song")
+    an.add_argument("song", help="the song's name or folder in the library")
+    an.add_argument("--device", default="auto", choices=["auto", "cuda", "mps", "cpu"])
+    an.add_argument("--compare-key", action="store_true", help="print the key from every method (no file written)")
+    an.set_defaults(fn=cmd_analyse)
 
     a = sub.add_parser("add-model", help="add your own model files")
     a.add_argument("--id", required=True, help="short id, e.g. my-new-roformer")

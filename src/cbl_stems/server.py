@@ -35,6 +35,7 @@ DEFAULT_PORT = 8765
 
 class JobRequest(BaseModel):
     slugs: list[str]
+    kind: str = "separate"      # or "analyse"
     model_id: str | None = None
     device: str = "auto"
     stems: list[str] | None = None
@@ -52,6 +53,12 @@ class ExportRequest(BaseModel):
 
 class RevealRequest(BaseModel):
     file: str
+
+
+def beats_checkpoint_installed() -> bool:
+    from . import paths
+
+    return (paths.models_dir() / "beat-this" / "final0.ckpt").is_file()
 
 
 def _not_found(e: Exception) -> HTTPException:
@@ -86,6 +93,7 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
             "devices": cache["devices"], "auto_device": cache["devices"][0]["id"],
             "default_model": reg.default_id, "models": models,
             "library": str(library.library_dir()),
+            "beat_model_installed": beats_checkpoint_installed(),
         }
 
     # --- library ------------------------------------------------------------
@@ -167,9 +175,11 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
             if app.state.jobs.active_for(slug):
                 continue  # already queued or running
             try:
-                added.append(app.state.jobs.submit(slug, req.model_id, req.device, req.stems).id)
+                added.append(app.state.jobs.submit(slug, req.model_id, req.device, req.stems, kind=req.kind).id)
             except KeyError as e:
                 raise _not_found(e)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
         return {"added": added}
 
     @app.delete("/api/jobs/{job_id}")
