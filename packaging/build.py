@@ -155,7 +155,13 @@ if [ ! -f "$SUPPORT/env/.cbl-stems-build" ]; then
   osascript -e 'display notification "Setting up (first time or after an update). Your browser opens in a moment." with title "CBL Stems"' >/dev/null 2>&1 &
 fi
 export UV_PYTHON_PREFERENCE=only-managed
-exec "$RES/uv" run --no-project --python 3.13 --quiet "$RES/app/launcher.py" >>"$SUPPORT/logs/start.log" 2>&1
+# Start the launcher in the background and finish straight away. If this script kept running,
+# macOS would treat it as the open app, and opening CBL Stems again would fail with
+# "The application is not open anymore" (a script can't answer macOS's "reopen" message).
+# The launcher itself makes sure only one copy runs (a second open just shows the browser).
+nohup "$RES/uv" run --no-project --python 3.13 --quiet "$RES/app/launcher.py" >>"$SUPPORT/logs/start.log" 2>&1 </dev/null &
+disown
+exit 0
 """
 
 INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>

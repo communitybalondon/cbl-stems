@@ -25,6 +25,9 @@ The 0.6.0 Mac app opened with no warning (the zip came through his folder, not a
 - Guitar notes on the piano roll are "very messy, scattered" (Basic Pitch on a distorted/strummed guitar stem). Bass and vocals are good.
 - Owner: "fine for now, we can improve it later".
 
+### 0.6.1 fix (14 Dec 2026): "The application CBL Stems is not open anymore"
+Reopening the Mac app while it was still running (tab closed, not quit) gave that macOS message: the app's start script stayed running as the app's process, and a script can't answer macOS's "reopen" event. Now the script starts the launcher in the background and exits at once (10 ms), and the launcher holds a lock (`launcher.lock`) so a second start just opens the browser on the running one (also while setting up). Tested with the real start script here: open, open during setup, open while running, Quit.
+
 ### M6 Windows test (14 Dec 2026): works
 The 0.6.0 installer worked on the RTX 2080 PC and separation ran smoothly on the GPU (CUDA PyTorch). Not tried yet: a Windows PC without NVIDIA (the CPU PyTorch path), and handing the files to a team member. Exact Windows timings not recorded yet (M0 table below).
 

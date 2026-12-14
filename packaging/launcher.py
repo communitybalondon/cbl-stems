@@ -330,13 +330,31 @@ def engine_answers(port: int, timeout: float = 1.0) -> bool:
         return False
 
 
-def already_running() -> int | None:
+def running_port() -> int | None:
     try:
-        info = json.loads(RUNNING.read_text(encoding="utf-8"))
-        port = int(info["port"])
+        return int(json.loads(RUNNING.read_text(encoding="utf-8"))["port"])
     except (OSError, ValueError, KeyError):
         return None
-    return port if engine_answers(port) else None
+
+
+def take_lock():
+    """Only one launcher at a time: hold a lock on a file for as long as we run.
+    Returns the open file (keep it), or None if another launcher has it."""
+    f = open(SUPPORT / "launcher.lock", "a+")
+    try:
+        if WINDOWS:
+            import msvcrt
+
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
 
 
 def engine_env() -> dict:
@@ -361,7 +379,6 @@ def run_engine(port: int) -> int:
     out.flush()
     proc = subprocess.Popen([str(env_python()), "-m", "cbl_stems.cli", "app", "--port", str(port), "--no-browser"],
                             cwd=CODE, env=engine_env(), stdout=out, stderr=subprocess.STDOUT, **no_window())
-    RUNNING.write_text(json.dumps({"port": port, "pid": proc.pid}), encoding="utf-8")
     code = proc.wait()
     out.close()
     return code
@@ -397,13 +414,21 @@ def main() -> int:
     log.setLevel(logging.INFO)
     log.info("CBL Stems %s launcher (%s), code in %s", BUILD["version"], sys.platform, HERE)
 
-    running = already_running()
-    if running:
-        log.info("already running on port %s: opening the browser", running)
-        open_browser(running)
+    lock = take_lock()
+    if lock is None:
+        # Another launcher is running (setting up, or the app is open): just show it.
+        for _ in range(50):  # it writes its port as soon as it has one
+            port = running_port()
+            if port:
+                log.info("already running on port %s: opening the browser", port)
+                open_browser(port)
+                return 0
+            time.sleep(0.2)
+        log.info("another launcher is running but gave no port")
         return 0
 
     port = pick_port()
+    RUNNING.write_text(json.dumps({"port": port, "pid": os.getpid()}), encoding="utf-8")
     status = Status()
     page: SetupServer | None = None
     if needs_setup():
@@ -446,8 +471,8 @@ def main() -> int:
         log.info("engine stopped (exit code %s)", code)
         if code == RESTART_EXIT_CODE:
             continue  # e.g. a new songs folder: same port, the page reloads by itself
-        RUNNING.unlink(missing_ok=True)
         if code == 0:
+            RUNNING.unlink(missing_ok=True)
             return 0
         # Crashed: say so on the same address, with the end of the log; "Try again" restarts it.
         with status.lock:
@@ -459,6 +484,7 @@ def main() -> int:
         page = SetupServer(port, status)
         if not status.retry.wait(timeout=30 * 60):
             page.stop()
+            RUNNING.unlink(missing_ok=True)
             return code
         with status.lock:
             status.error = ""
