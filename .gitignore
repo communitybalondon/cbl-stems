@@ -9,6 +9,7 @@ build/
 
 # Never commit models or audio
 /data/
+/export/
 *.ckpt
 *.th
 *.pt
