@@ -18,6 +18,7 @@ export type EngineInfo = {
   default_model: string | null;
   models: ModelInfo[];
   library: string;
+  beat_model_installed: boolean;
 };
 
 export type Run = {
@@ -25,6 +26,7 @@ export type Run = {
   model_id: string;
   model_name: string;
   excerpt: boolean;
+  start: number; // where an excerpt starts in the song (the beat grid is for the whole song)
   stems: string[];
   sample_rate: number;
   gain_db: number;
@@ -35,6 +37,42 @@ export type Run = {
   finished_at: string;
 };
 
+export type ChordSegment = { start: number; end: number; chord: string; root: string | null; bass: string | null };
+
+export type Analysis = {
+  duration: number;
+  device: string;
+  beats: number[];
+  downbeats: number[];
+  beat_numbers: number[];
+  tempo: {
+    bpm: number;
+    min_bpm: number;
+    max_bpm: number;
+    steady: boolean;
+    beats_per_bar: number;
+    time_signature: string;
+  } | null;
+  key: { name: string; confidence: number; alternative: string; source: string };
+  chords?: { segments: ChordSegment[]; source: string };
+};
+
+export type AnalysisSummary = { bpm: number | null; steady: boolean | null; time_signature: string | null; key: string | null };
+
+/** Saved per song: loop, snap, speed, click. */
+export type PracticeSettings = {
+  loop: { start: number; end: number } | null;
+  loop_on: boolean;
+  snap: "bar" | "beat" | "off";
+  speed: number; // 1 = 100%
+  click_on: boolean;
+  click_db: number;
+};
+
+export function defaultPractice(): PracticeSettings {
+  return { loop: null, loop_on: false, snap: "bar", speed: 1, click_on: false, click_db: -6 };
+}
+
 export type StemSettings = { volume_db: number; pan: number; mute: boolean; solo: boolean };
 export type Mixer = { master_db: number; stems: Record<string, StemSettings> };
 
@@ -42,6 +80,7 @@ export type Project = {
   title?: string;
   run?: string;
   mixer?: Mixer;
+  ui?: Partial<PracticeSettings>;
   source?: { file: string; original_name: string; duration: number | null; imported_at: string };
 };
 
@@ -52,7 +91,9 @@ export type Song = {
   duration: number | null;
   runs: Run[];
   run: string | null;
+  analysis: AnalysisSummary | null;
   project?: Project;
+  analysis_full?: Analysis | null;
 };
 
 export type Job = {
@@ -60,6 +101,7 @@ export type Job = {
   slug: string;
   title: string;
   model_id: string | null;
+  kind: "separate" | "analyse";
   device: string;
   stems: string[] | null;
   state: "queued" | "running" | "done" | "failed" | "cancelled";
@@ -104,6 +146,7 @@ export const api = {
   removeSong: (slug: string) => call<{ moved_to: string }>("DELETE", `/api/songs/${enc(slug)}`),
   separate: (slugs: string[], model_id: string, device: string, stems: string[] | null) =>
     call<{ added: number[] }>("POST", "/api/jobs", { slugs, model_id, device, stems }),
+  analyse: (slugs: string[]) => call<{ added: number[] }>("POST", "/api/jobs", { slugs, kind: "analyse" }),
   cancelJob: (id: number) => call<{ cancelled: boolean }>("DELETE", `/api/jobs/${id}`),
   export: (slug: string, body: object) => call<ExportResult>("POST", `/api/songs/${enc(slug)}/export`, body),
   reveal: (slug: string, file: string) => call<{ ok: boolean }>("POST", `/api/songs/${enc(slug)}/reveal`, { file }),

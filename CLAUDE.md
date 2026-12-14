@@ -27,17 +27,17 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 ## Stack
 - **Engine:** Python 3.11–3.13, managed with `uv`. In M1: FastAPI for HTTP, plus Server-Sent Events or WebSocket for job progress. PyTorch for the models.
 - **Separation code (decided in M0):** ZFTurbo's *Music-Source-Separation-Training* (MSST) is pinned as a git submodule in `vendor/msst`. We use it **only to build the model from its .yaml**. Loading weights and the chunked inference are our own code (`separate.py`), so we have progress, cancel and out-of-memory retry. Why not `audio-separator`: new community checkpoints are released as MSST `.ckpt` + `.yaml` first, and MSST gets new architectures first. Updating it is `git -C vendor/msst pull`.
-- **Beat/downbeat:** Beat This! (CPJKU, MIT).
-- **Key:** start with a chroma + key-profile method (librosa). Check against Essentia's key extractor (AGPL, acceptable for private use) and keep whichever is more accurate on the test songs.
+- **Beat/downbeat:** Beat This! (CPJKU, MIT), copied in without its torchaudio dependency; its peaks are cleaned up into a steady grid (see beats.py).
+- **Key:** chroma + key-profile method (librosa) on the stems without drums. Check against Essentia's key extractor (AGPL, acceptable for private use; optional, `--compare-key`) and keep whichever is more accurate on the test songs.
 - **Note transcription:**
   - Piano stem: a dedicated piano transcription model (e.g. ByteDance high-resolution piano transcription).
   - Guitar / other: Spotify Basic Pitch (polyphonic, instrument-agnostic).
   - Bass and vocals: a monophonic pitch tracker (e.g. torchcrepe / RMVPE) converted to notes, because these are usually one note at a time and monophonic tracking is more accurate.
   - Run transcription on the *separated* stem, not the full mix.
 - **UI:** Vite + React + TypeScript (same as CBL Loops). HTML Canvas for waveforms and the piano roll. Web Audio API for playback.
-- **Time-stretch for practice speed:** Signalsmith Stretch (MIT, runs in the browser/AudioWorklet). The same library can do pitch-shift later for key change.
+- **Time-stretch for practice speed:** Signalsmith Stretch (MIT, npm `signalsmith-stretch`, runs in an AudioWorklet). One node with 2 channels per stem. The same library can do pitch-shift later for key change.
 
-## Code map (M1)
+## Code map (M2)
 ```
 src/cbl_stems/
   cli.py          command line: app, info, models, download, separate, add-model, set-default
@@ -45,6 +45,10 @@ src/cbl_stems/
   library.py      song folders: import, list, runs, project.json, remove (to data/trash)
   jobs.py         one-at-a-time separation queue in a background thread (progress, ETA, cancel)
   export.py       stem/mix export (same mixing maths as the browser player)
+  analysis.py     analysis.json: beat grid, BPM, time signature, key (runs after each separation)
+  beats.py        Beat This! wrapper: our own log-mel (no torchaudio), chunked inference, grid clean-up (DP + bar Viterbi)
+  beat_this/      Beat This! model + post-processing, copied (MIT, commit b95c8ab); stable, so not a submodule
+  chords.py       chord detection on the beat grid (chroma templates + bass + Viterbi), v1
   web/            the BUILT browser app (committed, so users don't need Node)
   separate.py     chunked inference (demix) + a full file-in/stems-out job + run.json report
   msst_bridge.py  builds a model from vendor/msst; safe weight loading
@@ -57,14 +61,17 @@ models/registry.yaml   built-in model list
 vendor/msst            submodule, pinned
 tests/                 pytest (no model weights needed)
 ui/                    browser app source (Vite + React + TS); `npm run build` writes src/cbl_stems/web
-  src/player.ts        Web Audio playback: one source -> gain -> panner per stem, all started together
-  src/Library.tsx, SeparateDialog.tsx, SongView.tsx, Waveform.tsx, ExportDialog.tsx
+  src/player.ts        Web Audio playback: buffer sources at 100%, one 12-channel Signalsmith Stretch node
+                       otherwise; A-B loop; click scheduler (in a Worker tick) on the beat grid
+  src/Library.tsx, SeparateDialog.tsx, SongView.tsx, Ruler.tsx (bars + chords), Waveform.tsx, ExportDialog.tsx
 ```
 
 ### How M1 fits together
 - The browser talks to the engine with plain JSON over `/api/...`. Job progress comes over Server-Sent Events (`/api/events`), sent whenever the job list changes.
 - Stems are fetched as FLAC and decoded by the browser (`/api/songs/<slug>/runs/<run>/<stem>.flac`); `.wav` is a fallback for browsers that can't decode FLAC.
 - The player undoes the run's `gain_db`. Faders go from -60 dB (= off) to +6 dB; pan uses Web Audio's StereoPannerNode, and `export.apply_pan` copies its maths so exports match what you hear.
+- Analysis times are song times; a test-excerpt run is shifted by its start (`run.start`) in the UI.
+- Practice settings (loop, snap, speed, click) live in `project.json` under `ui`.
 - **After changing anything in `ui/`, run `npm run build` and commit `src/cbl_stems/web`** (the owner only does `git pull` + `uv run cbl-stems app`).
 
 ## Model registry
@@ -128,14 +135,14 @@ Choose the compute device, the library folder, the models folder, and the defaul
 ## Milestones (finish and test each before moving on)
 - **M0, engine spike (CLI only):** separate one song with BS-RoFormer SW on the Mac (MPS) and on CPU, and write FLAC stems. Record the timings in NOTES.md. Then repeat on Windows with CUDA. *Acceptance:* the stems sound right, and the CPU path completes.
 - **M1, player:** library, import, separation job with progress, song view with stem lanes, mixer, transport, and stem/mix export. *(Built 14 Dec 2026; see NOTES.md for the Mac checklist.)*
-- **M2, analysis + practice:** beat grid/downbeats, BPM, key, bar/beat ruler, snap-to-beat A–B loop, and speed change without pitch change.
+- **M2, analysis + practice:** beat grid/downbeats, BPM, key, bar/beat ruler, snap-to-beat A–B loop, and speed change without pitch change. Chord detection (v1) was pulled in from "Future" at the owner's request. *(Built 14 Dec 2026; see NOTES.md.)*
 - **M3, piano roll:** per-stem transcription, the scrolling piano roll synced to playback, scale highlighting, and MIDI export.
 - **M4, model manager:** registry UI, download/verify/add/delete, per-job model choice, keeping runs from several models for A/B comparison, and HTDemucs support (needs the `demucs` package).
 - **M5, packaging for the team:** a one-click Mac app and Windows installer (the engine runs in the background and the UI opens in the browser), plus first-run model download.
 
 ### Future (not planned yet)
 - **Render key/BPM changes** into exported stems (pitch-shift and time-stretch, offline and high quality).
-- **Chord detection** with a chord chart under the beat grid (useful for preparing team chord sheets).
+- **Better chords:** a trained chord model if v1 isn't good enough, and a printable chord sheet (useful for preparing team chord sheets).
 - **Chained models:** split drums into kick/snare/toms/cymbals, and vocals into lead and backing.
 - **In-browser "team edition":** a page hosted on the church site that runs ONNX-converted models with WebGPU, so there is nothing to install. The trade-off is that each new model needs converting before it works.
 

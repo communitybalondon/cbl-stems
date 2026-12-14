@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
-import { formatTime } from "./api";
 
-// Draws one stem's waveform (whole song, fitted to the width). Click to move the playhead.
+export type Grid = { bars: number[]; beats: number[] }; // positions as fractions (0..1) of the song
+
+// Draws one stem's waveform (whole song, fitted to the width), over faint beat and bar lines.
+// Click to move the playhead.
 export default function Waveform({
   peaks,
   colour,
   dim,
+  grid,
   onSeek,
 }: {
   peaks: Float32Array | undefined;
   colour: string;
   dim: boolean;
+  grid: Grid | null;
   onSeek: (frac: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -24,6 +28,20 @@ export default function Waveform({
     c.height = Math.round(size.h * dpr);
     const g = c.getContext("2d")!;
     g.clearRect(0, 0, c.width, c.height);
+
+    if (grid) {
+      const beatGap = grid.beats.length > 1 ? (grid.beats[1] - grid.beats[0]) * c.width : 0;
+      if (beatGap >= 6 * dpr) {
+        g.fillStyle = "rgba(255,255,255,0.035)";
+        for (const f of grid.beats) g.fillRect(Math.round(f * c.width), 0, 1, c.height);
+      }
+      const barGap = grid.bars.length > 1 ? (grid.bars[1] - grid.bars[0]) * c.width : 0;
+      if (barGap >= 4 * dpr) {
+        g.fillStyle = "rgba(255,255,255,0.09)";
+        for (const f of grid.bars) g.fillRect(Math.round(f * c.width), 0, 1, c.height);
+      }
+    }
+
     if (!peaks) return;
     const buckets = peaks.length / 2;
     const mid = c.height / 2;
@@ -43,7 +61,8 @@ export default function Waveform({
       const h = Math.max(1, (Math.min(1, max) - Math.max(-1, min)) * scale);
       g.fillRect(x, top, 1, h);
     }
-  }, [peaks, colour, dim, size]);
+    g.globalAlpha = 1;
+  }, [peaks, colour, dim, size, grid]);
 
   return (
     <div className="wave" onMouseDown={(e) => onSeek(fracOf(e))}>
@@ -53,32 +72,13 @@ export default function Waveform({
   );
 }
 
-export function TimeRuler({ duration, onSeek }: { duration: number; onSeek: (frac: number) => void }) {
-  const box = useRef<HTMLDivElement>(null);
-  const size = useSize(box);
-  const ticks: number[] = [];
-  if (duration > 0 && size.w > 0) {
-    const steps = [1, 2, 5, 10, 15, 30, 60, 120];
-    const step = steps.find((s) => (s / duration) * size.w >= 56) ?? 300;
-    for (let t = 0; t <= duration; t += step) ticks.push(t);
-  }
-  return (
-    <div className="wave ruler" ref={box} onMouseDown={(e) => onSeek(fracOf(e))}>
-      {ticks.map((t) => (
-        <span key={t} style={{ left: `${(t / duration) * 100}%` }}>
-          {formatTime(t)}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-function fracOf(e: MouseEvent<HTMLElement>): number {
-  const r = e.currentTarget.getBoundingClientRect();
+export function fracOf(e: MouseEvent<HTMLElement> | globalThis.MouseEvent, el?: HTMLElement): number {
+  const target = el ?? (e.currentTarget as HTMLElement);
+  const r = target.getBoundingClientRect();
   return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
 }
 
-function useSize(ref: RefObject<HTMLElement | null>) {
+export function useSize(ref: RefObject<HTMLElement | null>) {
   const [size, setSize] = useState({ w: 0, h: 0 });
   useEffect(() => {
     const el = ref.current;

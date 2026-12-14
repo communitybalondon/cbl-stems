@@ -1,6 +1,31 @@
 # NOTES
 
-## Where we are: M1 (player) done and tested on the Mac; M2 in progress
+## Where we are: M2 (analysis + practice) built, waiting on the owner's Mac test
+
+### M2 done (14 Dec 2026)
+- **Beat grid:** Beat This! (CPJKU, MIT), copied into `src/cbl_stems/beat_this/` (model + post-processing only). Its spectrogram needed torchaudio; `beats.log_mel` does the same with plain PyTorch and matches torchaudio exactly (test). Weights: `data/models/beat-this/final0.ckpt` (80 MB, downloaded on first use, sha256 recorded).
+- **Grid clean-up:** the model's own peak picking gave double-speed bars in busy 8th-note sections (Falai went 98 → 200 BPM in places). `beats.clean_grid` now runs a dynamic-programming beat tracker on the model's activations with the dominant beat period, then a Viterbi over "beat of the bar" for downbeats (bars of 3 or 4; an odd short bar is allowed). Falai: 437 beats, 110 bars, 98.1 BPM steady, 4/4, 108 of 109 bars have 4 beats.
+- **BPM** = mean of typical beat gaps; "drifts X–Y" when the 8-beat local tempo moves more than 4%. **Time signature** = most common beats per bar.
+- **Key:** chroma of the stems without drums vs Krumhansl key profiles (Temperley available). `cbl-stems analyse SONG --compare-key` prints every method, plus Essentia's if run with `uv run --with essentia ...`. Falai: B major (from the 60 s stems). **Not yet checked against known keys: waiting on the owner's list.**
+- **Chords (added at the owner's request):** `chords.py`. Per-beat chroma of guitar+piano+bass+other, matched against major/minor/7/maj7/m7/sus2/sus4 shapes on 12 roots, bass stem bonus for the root, small bonus for chords in the key, Viterbi smoothing (changing costs less on beat 1, then beat 3). Slash chords when the bass sits on the 3rd/5th for most of a chord. Spelled with flats in flat keys. v1, template-based: check on real songs; a trained chord model is the next step if needed.
+- **Analysis jobs:** run automatically after every separation; "Analyse" / "Re-analyse" buttons for others. `cbl-stems analyse SONG` on the command line.
+- **Player:** bar-number ruler + beat/bar lines, chord strip (current chord highlighted; click to jump), info strip (BPM, time sig, key, current → next chord), bar·beat display. A–B loop: drag on the ruler (snaps to bar/beat/off; Shift = no snap), A/B keys at the playhead, L toggles. Speed 50–120% without pitch change: Signalsmith Stretch, ONE 12-channel node so all stems stay locked; at exactly 100% the original buffers play untouched. Click on the detected beats (accent on 1) with its own volume, routed around the master. Loop/snap/speed/click are saved per song (`project.json` → `ui`). Export's range starts as the loop when one is set.
+- Tested in headless Chrome: loop wraps correctly at 100% and 80%; audio level at 90% matches 100% (−0.2 dB); stems and click both reach the output; memory 127 MB for 60 s of 6 stems, doubled (254 MB) once a speed change creates the stretch copy.
+- Known limit: on a very short excerpt of a busy section the tempo can come out doubled (an 8 s clip of Falai gave 196 BPM). Whole songs are fine.
+
+### Owner's checklist for M2 (on the Mac)
+1. `uv run cbl-stems app`, open Falai, press **Re-analyse** (or `uv run cbl-stems analyse falai`), and note the time on the Apple GPU.
+2. Turn the click on: does it sit on the beat all the way through? Do the bar numbers start on the real "1"?
+3. Loop a section (drag on the ruler), play at 70–80%: any artefacts, any drift between stems? Does the loop restart cleanly?
+4. Chords: how close are they? Note the wrong ones (a chord sheet for comparison helps).
+5. Key check: a few songs with known keys, `uv run --with essentia cbl-stems analyse "song" --compare-key`, so we keep the most accurate method.
+
+### Next: M3 (piano roll)
+Per-stem note transcription, the scrolling piano roll synced to playback, scale highlighting, MIDI export. Plan it with the owner first.
+
+---
+
+## M1 (player): done and tested on the Mac
 
 **Mac test (14 Dec 2026):** playback stays in sync, no glitches, solo/mute work, exported FLACs read fine in Reaper.
 
@@ -26,9 +51,6 @@
 4. Note the "Audio in browser memory" figure for a full song and how the Mac copes (Activity Monitor, the browser's memory). If it's a problem, M2 switches to streaming through an AudioWorklet.
 5. Try Safari and Chrome (Safari is the one most likely to refuse FLAC; the WAV fallback should kick in, slower to load).
 6. Export a mix "without guitar" and one stem; check they sound right in Reaper.
-
-### Next: M2 (analysis + practice)
-Beat grid/downbeats (Beat This!), BPM, key, bar/beat ruler, snap-to-beat A–B loop, speed change without pitch change (Signalsmith Stretch in an AudioWorklet). Plan it and confirm with the owner first.
 
 ---
 

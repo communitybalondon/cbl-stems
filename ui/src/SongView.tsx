@@ -1,22 +1,35 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import {
   api,
+  defaultPractice,
   defaultStemSettings,
   formatDuration,
   formatTime,
   stemColour,
+  type Analysis,
   type EngineInfo,
   type Job,
   type Mixer,
+  type PracticeSettings,
   type Run,
   type Song,
   type StemSettings,
 } from "./api";
 import ExportDialog from "./ExportDialog";
-import { Player, computePeaks, dbToGain } from "./player";
+import { Player, computePeaks, dbToGain, type Loop } from "./player";
+import { ChordStrip, Ruler } from "./Ruler";
 import SeparateDialog, { JobProgress } from "./SeparateDialog";
 import { activeJob } from "./useJobs";
-import Waveform, { TimeRuler } from "./Waveform";
+import Waveform, { type Grid } from "./Waveform";
 
 const CONTROLS_WIDTH = 300; // px: the mixer strip on the left of each lane
 
@@ -27,40 +40,49 @@ export default function SongView({ slug, info, jobs }: Props) {
   const [error, setError] = useState("");
   const [runName, setRunName] = useState<string | null>(null);
   const [mixer, setMixer] = useState<Mixer>({ master_db: 0, stems: {} });
+  const [practice, setPractice] = useState<PracticeSettings>(defaultPractice());
   const [separateOpen, setSeparateOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
 
-  const reload = useCallback(() => {
-    api
-      .song(slug)
-      .then((s) => {
-        setSong(s);
-        setRunName(s.run);
-        setMixer({ master_db: 0, stems: {}, ...(s.project?.mixer ?? {}) });
-      })
-      .catch((e) => setError(String(e.message ?? e)));
-  }, [slug]);
-  useEffect(reload, [reload]);
+  const reload = useCallback(
+    (keepSettings = false) => {
+      api
+        .song(slug)
+        .then((s) => {
+          setSong(s);
+          setRunName(s.run);
+          if (!keepSettings) {
+            setMixer({ master_db: 0, stems: {}, ...(s.project?.mixer ?? {}) });
+            setPractice({ ...defaultPractice(), ...(s.project?.ui ?? {}) });
+          }
+        })
+        .catch((e) => setError(String(e.message ?? e)));
+    },
+    [slug],
+  );
+  useEffect(() => reload(), [reload]);
 
-  // A separation of this song just finished: load the new stems.
+  // A job for this song just finished (new stems or a new analysis): reload, keeping the mixer as it is.
   const doneForSong = jobs.filter((j) => j.slug === slug && j.state === "done").length;
   useEffect(() => {
-    if (doneForSong) reload();
+    if (doneForSong) reload(true);
   }, [doneForSong, reload]);
 
   const job = activeJob(jobs, slug);
   const run = song?.runs.find((r) => r.name === runName) ?? null;
+  const analysis = song?.analysis_full ?? null;
 
-  // --- save mixer changes (shortly after the last change) -------------------
-  const firstMixer = useRef(true);
+  // --- save mixer + practice settings (shortly after the last change) ----------------
+  const loaded = useRef(false);
   useEffect(() => {
-    if (firstMixer.current || !song) {
-      firstMixer.current = !song;
+    if (!song) return;
+    if (!loaded.current) {
+      loaded.current = true;
       return;
     }
-    const t = setTimeout(() => api.saveProject(slug, { mixer }).catch(() => {}), 400);
+    const t = setTimeout(() => api.saveProject(slug, { mixer, ui: practice }).catch(() => {}), 400);
     return () => clearTimeout(t);
-  }, [mixer, slug, song]);
+  }, [mixer, practice, slug, song]);
 
   function chooseRun(name: string) {
     setRunName(name);
@@ -104,7 +126,19 @@ export default function SongView({ slug, info, jobs }: Props) {
       {job && <JobProgress job={job} showTitle={false} />}
 
       {run ? (
-        <Mixdesk key={run.name} slug={slug} run={run} mixer={mixer} setMixer={setMixer} onExport={() => setExportOpen(true)} />
+        <Mixdesk
+          key={run.name}
+          slug={slug}
+          run={run}
+          analysis={analysis}
+          analysing={job?.kind === "analyse"}
+          canAnalyse={!job}
+          mixer={mixer}
+          setMixer={setMixer}
+          practice={practice}
+          setPractice={setPractice}
+          onExport={() => setExportOpen(true)}
+        />
       ) : (
         !job && (
           <div className="empty">
@@ -120,7 +154,14 @@ export default function SongView({ slug, info, jobs }: Props) {
         <SeparateDialog songs={[{ slug, title: song.title }]} info={info} jobs={jobs} onClose={() => setSeparateOpen(false)} />
       )}
       {exportOpen && run && (
-        <ExportDialog slug={slug} run={run} mixer={mixer} duration={run.audio_seconds ?? song.duration ?? 0} onClose={() => setExportOpen(false)} />
+        <ExportDialog
+          slug={slug}
+          run={run}
+          mixer={mixer}
+          duration={run.audio_seconds ?? song.duration ?? 0}
+          loop={practice.loop}
+          onClose={() => setExportOpen(false)}
+        />
       )}
     </div>
   );
@@ -140,16 +181,21 @@ function runLabel(r: Run): string {
   return `${r.model_name} — test excerpt${m ? ` (${m[2]} s from ${m[1]} s)` : ""}`;
 }
 
-// --- the player + mixer for one run ----------------------------------------------------------
+// --- the player, mixer and practice tools for one run -------------------------------------
 type MixdeskProps = {
   slug: string;
   run: Run;
+  analysis: Analysis | null;
+  analysing: boolean;
+  canAnalyse: boolean;
   mixer: Mixer;
   setMixer: Dispatch<SetStateAction<Mixer>>;
+  practice: PracticeSettings;
+  setPractice: Dispatch<SetStateAction<PracticeSettings>>;
   onExport: () => void;
 };
 
-function Mixdesk({ slug, run, mixer, setMixer, onExport }: MixdeskProps) {
+function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, practice, setPractice, onExport }: MixdeskProps) {
   const playerRef = useRef<Player | null>(null);
   const [loadedStems, setLoadedStems] = useState<string[]>([]);
   const [loadError, setLoadError] = useState("");
@@ -158,9 +204,46 @@ function Mixdesk({ slug, run, mixer, setMixer, onExport }: MixdeskProps) {
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
   const [memory, setMemory] = useState(0);
+  const [dragLoop, setDragLoop] = useState<Loop | null>(null);
   const allLoaded = loadedStems.length === run.stems.length;
 
-  // Load every stem of this run (in parallel). Reloads only if the run itself changed on disk.
+  // --- beat grid in this run's time (an excerpt starts later in the song) -------------
+  const grid = useMemo(() => {
+    if (!analysis) return null;
+    const shift = (t: number) => t - (run.start || 0);
+    const beats = analysis.beats.map(shift);
+    const downbeats = analysis.downbeats.map(shift).filter((t) => t >= -0.01);
+    const chords = (analysis.chords?.segments ?? []).map((s) => ({ ...s, start: shift(s.start), end: shift(s.end) }));
+    return { beats, downbeats, numbers: analysis.beat_numbers, chords };
+  }, [analysis, run.start]);
+
+  const lineGrid: Grid | null = useMemo(
+    () =>
+      grid && duration
+        ? { beats: grid.beats.map((t) => t / duration), bars: grid.downbeats.map((t) => t / duration) }
+        : null,
+    [grid, duration],
+  );
+
+  const snap = useCallback(
+    (t: number, free = false) => {
+      if (free || !grid || practice.snap === "off") return t;
+      const points = practice.snap === "bar" ? grid.downbeats : grid.beats;
+      let best = t;
+      let bestDist = Infinity;
+      for (const p of points) {
+        const d = Math.abs(p - t);
+        if (d < bestDist) {
+          bestDist = d;
+          best = p;
+        }
+      }
+      return Math.max(0, Math.min(best, duration || best));
+    },
+    [grid, practice.snap, duration],
+  );
+
+  // --- load every stem of this run (in parallel); reload only if the run changed on disk ---
   const stemsKey = run.stems.join(",");
   useEffect(() => {
     const player = new Player(run.sample_rate);
@@ -191,13 +274,14 @@ function Mixdesk({ slug, run, mixer, setMixer, onExport }: MixdeskProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug, run.name, run.finished_at, stemsKey]);
 
-  // Mixer -> audio. Mute/solo as on a console: if anything is soloed, only soloed stems play.
+  useEffect(() => {
+    if (allLoaded) playerRef.current?.setOrder(run.stems);
+  }, [allLoaded, run.stems]);
+
+  // --- settings -> player -------------------------------------------------------------
   const settings = useCallback((stem: string): StemSettings => ({ ...defaultStemSettings(), ...mixer.stems[stem] }), [mixer]);
   const anySolo = run.stems.some((s) => settings(s).solo);
-  const audible = useCallback(
-    (stem: string) => (anySolo ? settings(stem).solo : !settings(stem).mute),
-    [anySolo, settings],
-  );
+  const audible = useCallback((stem: string) => (anySolo ? settings(stem).solo : !settings(stem).mute), [anySolo, settings]);
   useEffect(() => {
     const player = playerRef.current;
     if (!player) return;
@@ -209,7 +293,25 @@ function Mixdesk({ slug, run, mixer, setMixer, onExport }: MixdeskProps) {
     player.setMaster(dbToGain(mixer.master_db));
   }, [mixer, run, loadedStems, settings, audible]);
 
-  // Playhead: follow the audio clock while playing.
+  useEffect(() => {
+    playerRef.current?.setLoop(practice.loop_on ? practice.loop : null);
+  }, [practice.loop, practice.loop_on, loadedStems]);
+
+  useEffect(() => {
+    const p = playerRef.current;
+    // (the first speed change makes a second copy of the audio for the stretcher: show it)
+    void p?.setSpeed(practice.speed).then(() => setMemory(p.memoryBytes()));
+  }, [practice.speed, loadedStems]);
+
+  useEffect(() => {
+    if (grid) playerRef.current?.setBeats(grid.beats, grid.numbers);
+  }, [grid, loadedStems]);
+
+  useEffect(() => {
+    playerRef.current?.setClick(practice.click_on && !!grid, dbToGain(practice.click_db));
+  }, [practice.click_on, practice.click_db, grid, loadedStems]);
+
+  // --- playhead: follow the audio clock while playing ------------------------------------
   useEffect(() => {
     let frame = 0;
     const tick = () => {
@@ -243,50 +345,176 @@ function Mixdesk({ slug, run, mixer, setMixer, onExport }: MixdeskProps) {
     setPosition(playerRef.current?.position ?? t);
   }, []);
 
-  // Keyboard: space = play/pause, Home or Enter = back to start, arrows = 5 s.
+  const setSpeed = useCallback(
+    (speed: number) => setPractice((p) => ({ ...p, speed: Math.round(Math.max(0.5, Math.min(1.2, speed)) * 100) / 100 })),
+    [setPractice],
+  );
+
+  const setLoopPoint = useCallback(
+    (which: "start" | "end") => {
+      const t = snap(playerRef.current?.position ?? 0);
+      setPractice((p) => {
+        const cur = p.loop ?? { start: 0, end: duration };
+        let loop = which === "start" ? { start: t, end: Math.max(cur.end, t) } : { start: Math.min(cur.start, t), end: t };
+        if (loop.end - loop.start < 0.05) loop = which === "start" ? { start: t, end: duration } : { start: 0, end: t };
+        return { ...p, loop, loop_on: true };
+      });
+    },
+    [snap, duration, setPractice],
+  );
+
+  // --- keyboard ----------------------------------------------------------------------------
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t.closest(".modal") || ["TEXTAREA", "SELECT"].includes(t.tagName)) return;
       if (t.tagName === "INPUT" && !["range", "checkbox"].includes((t as HTMLInputElement).type)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       const p = playerRef.current;
+      const key = e.key.toLowerCase();
       if (e.code === "Space") {
         e.preventDefault();
         togglePlay();
       } else if (e.code === "Home" || e.code === "Enter") {
         e.preventDefault();
-        seek(0);
+        seek(practice.loop_on && practice.loop ? practice.loop.start : 0);
       } else if ((e.code === "ArrowLeft" || e.code === "ArrowRight") && t.tagName !== "INPUT" && p) {
         e.preventDefault();
         seek(p.position + (e.code === "ArrowLeft" ? -5 : 5));
-      } else if (e.key === "e" && !e.metaKey && !e.ctrlKey) {
-        onExport();
-      }
+      } else if (key === "e") onExport();
+      else if (key === "l") setPractice((s) => ({ ...s, loop_on: !s.loop_on && !!s.loop }));
+      else if (key === "a") setLoopPoint("start");
+      else if (key === "b") setLoopPoint("end");
+      else if (key === "c") setPractice((s) => ({ ...s, click_on: !s.click_on }));
+      else if (e.key === "[") setSpeed(practice.speed - 0.05);
+      else if (e.key === "]") setSpeed(practice.speed + 0.05);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePlay, seek, onExport]);
+  }, [togglePlay, seek, onExport, setPractice, setLoopPoint, setSpeed, practice.speed, practice.loop, practice.loop_on]);
 
   const update = (stem: string, change: Partial<StemSettings>) =>
     setMixer((m) => ({ ...m, stems: { ...m.stems, [stem]: { ...defaultStemSettings(), ...m.stems[stem], ...change } } }));
 
-  const resetMixer = () => setMixer({ master_db: 0, stems: {} });
-
+  // --- display helpers ---------------------------------------------------------------------
   const frac = duration ? position / duration : 0;
-  const lanesStyle = { "--controls": `${CONTROLS_WIDTH}px`, "--pos": frac } as CSSProperties;
+  const shownLoop = dragLoop ?? practice.loop;
+  const lanesStyle = {
+    "--controls": `${CONTROLS_WIDTH}px`,
+    "--pos": frac,
+    "--ls": shownLoop && duration ? shownLoop.start / duration : 0,
+    "--le": shownLoop && duration ? shownLoop.end / duration : 0,
+  } as CSSProperties;
+  const barBeat = grid ? whereInBar(grid.beats, grid.numbers, grid.downbeats, position) : null;
+  const chordIdx = grid ? grid.chords.findIndex((c) => position >= c.start && position < c.end) : -1;
+  const nowChord = chordIdx >= 0 ? grid!.chords[chordIdx] : null;
+  const nextChord = grid ? grid.chords.slice(chordIdx + 1).find((c) => c.chord !== "N" && c.chord !== nowChord?.chord) : null;
+  const loopBars =
+    grid && practice.loop ? grid.downbeats.filter((d) => d >= practice.loop!.start - 0.01 && d < practice.loop!.end - 0.01).length : 0;
 
   return (
     <>
+      <InfoStrip
+        analysis={analysis}
+        analysing={analysing}
+        canAnalyse={canAnalyse}
+        speed={practice.speed}
+        slug={slug}
+        nowChord={nowChord?.chord !== "N" ? nowChord?.chord : undefined}
+        nextChord={nextChord?.chord}
+      />
+
       <div className="transport">
-        <button className="icon" title="Back to start (Home)" onClick={() => seek(0)} disabled={!allLoaded}>
+        <button className="icon" title="Back to start, or the loop start (Home)" onClick={() => seek(practice.loop_on && practice.loop ? practice.loop.start : 0)} disabled={!allLoaded}>
           <Icon name="start" />
         </button>
         <button className="icon play" title="Play / pause (Space)" onClick={togglePlay} disabled={!allLoaded}>
           {playing ? <Icon name="pause" /> : <Icon name="play" />}
         </button>
         <div className="clock">
-          {formatTime(position, true)} <span className="muted">/ {formatTime(duration, true)}</span>
+          <div>
+            {formatTime(position, true)} <span className="muted">/ {formatTime(duration, true)}</span>
+          </div>
+          {barBeat && (
+            <div className="barbeat muted">
+              bar {barBeat.bar} · beat {barBeat.beat}
+            </div>
+          )}
         </div>
+
+        <div className="tgroup">
+          <button
+            className={`toggle-btn ${practice.loop_on ? "on" : ""}`}
+            disabled={!practice.loop}
+            title="Loop on/off (L). Drag on the ruler to set it."
+            onClick={() => setPractice((s) => ({ ...s, loop_on: !s.loop_on }))}
+          >
+            Loop
+          </button>
+          <button className="small" title="Loop start at the playhead (A)" onClick={() => setLoopPoint("start")} disabled={!allLoaded}>
+            A
+          </button>
+          <button className="small" title="Loop end at the playhead (B)" onClick={() => setLoopPoint("end")} disabled={!allLoaded}>
+            B
+          </button>
+          <select
+            value={practice.snap}
+            title="What the loop snaps to (hold Shift while dragging for no snap)"
+            disabled={!grid}
+            onChange={(e) => setPractice((s) => ({ ...s, snap: e.target.value as PracticeSettings["snap"] }))}
+          >
+            <option value="bar">Snap: bar</option>
+            <option value="beat">Snap: beat</option>
+            <option value="off">Snap: off</option>
+          </select>
+          {practice.loop && (
+            <span className="muted small-text">
+              {formatTime(practice.loop.start, true)}–{formatTime(practice.loop.end, true)}
+              {loopBars ? ` · ${loopBars} bar${loopBars > 1 ? "s" : ""}` : ""}
+            </span>
+          )}
+        </div>
+
+        <div className="tgroup">
+          <span className="muted">Speed</span>
+          <input
+            type="range"
+            min={50}
+            max={120}
+            step={1}
+            value={Math.round(practice.speed * 100)}
+            onChange={(e) => setSpeed(Number(e.target.value) / 100)}
+            onDoubleClick={() => setSpeed(1)}
+            title="Playback speed, pitch unchanged ([ and ] keys: 5% steps; double-click: 100%)"
+            className="speed"
+          />
+          <button className={`small ${practice.speed === 1 ? "ghost" : ""}`} onClick={() => setSpeed(1)} title="Back to 100%">
+            {Math.round(practice.speed * 100)}%
+          </button>
+        </div>
+
+        <div className="tgroup">
+          <button
+            className={`toggle-btn ${practice.click_on ? "on" : ""}`}
+            disabled={!grid}
+            title="Click on the detected beats (C)"
+            onClick={() => setPractice((s) => ({ ...s, click_on: !s.click_on }))}
+          >
+            Click
+          </button>
+          <input
+            type="range"
+            min={-40}
+            max={6}
+            step={1}
+            value={practice.click_db}
+            disabled={!grid}
+            onChange={(e) => setPractice((s) => ({ ...s, click_db: Number(e.target.value) }))}
+            title="Click volume"
+            className="click-vol"
+          />
+        </div>
+
         <div className="spacer" />
         <label className="master">
           <span>Master</span>
@@ -301,7 +529,7 @@ function Mixdesk({ slug, run, mixer, setMixer, onExport }: MixdeskProps) {
           />
           <span className="db">{dbLabel(mixer.master_db)}</span>
         </label>
-        <button className="small ghost" onClick={resetMixer} title="All faders to 0 dB, centre, no mute/solo">
+        <button className="small ghost" onClick={() => setMixer({ master_db: 0, stems: {} })} title="All faders to 0 dB, centre, no mute/solo">
           Reset mixer
         </button>
       </div>
@@ -310,9 +538,24 @@ function Mixdesk({ slug, run, mixer, setMixer, onExport }: MixdeskProps) {
 
       <div className="lanes" style={lanesStyle}>
         <div className="lane ruler-row">
-          <div className="lane-controls muted small-text">{allLoaded ? "" : `Loading stems ${loadedStems.length}/${run.stems.length}…`}</div>
-          <TimeRuler duration={duration} onSeek={(f) => seek(f * duration)} />
+          <div className="lane-controls muted small-text">
+            {allLoaded ? (grid ? "Bars" : "") : `Loading stems ${loadedStems.length}/${run.stems.length}…`}
+          </div>
+          <Ruler
+            duration={duration}
+            downbeats={grid ? grid.downbeats : null}
+            snap={snap}
+            onSeek={seek}
+            onLoopDrag={setDragLoop}
+            onLoopSet={(loop) => setPractice((s) => ({ ...s, loop, loop_on: true }))}
+          />
         </div>
+        {grid && grid.chords.length > 0 && (
+          <div className="lane chord-row">
+            <div className="lane-controls muted small-text">Chords</div>
+            <ChordStrip segments={grid.chords} duration={duration} position={position} onSeek={seek} />
+          </div>
+        )}
         {run.stems.map((stem) => {
           const st = settings(stem);
           const on = audible(stem);
@@ -373,20 +616,107 @@ function Mixdesk({ slug, run, mixer, setMixer, onExport }: MixdeskProps) {
                   <span className="db">{panLabel(st.pan)}</span>
                 </label>
               </div>
-              <Waveform peaks={peaks[stem]} colour={stemColour(stem)} dim={!on} onSeek={(f) => seek(f * duration)} />
+              <Waveform peaks={peaks[stem]} colour={stemColour(stem)} dim={!on} grid={lineGrid} onSeek={(f) => seek(f * duration)} />
             </div>
           );
         })}
+        {shownLoop && duration > 0 && <div className={`loop-region ${practice.loop_on || dragLoop ? "on" : ""}`} />}
         {duration > 0 && <div className="playhead" />}
       </div>
 
       <footer className="song-footer muted small-text">
         <RunDetails run={run} />
         {memory > 0 && <span>Audio in browser memory: {Math.round(memory / 1e6)} MB</span>}
-        <span>Space play/pause · Home back to start · ← → 5 s · E export</span>
+        <span>Space play · Home start · ← → 5 s · drag ruler = loop · L loop · A/B loop points · [ ] speed · C click · E export</span>
       </footer>
     </>
   );
+}
+
+function InfoStrip({
+  analysis,
+  analysing,
+  canAnalyse,
+  speed,
+  slug,
+  nowChord,
+  nextChord,
+}: {
+  analysis: Analysis | null;
+  analysing: boolean;
+  canAnalyse: boolean;
+  speed: number;
+  slug: string;
+  nowChord?: string;
+  nextChord?: string;
+}) {
+  if (!analysis) {
+    return (
+      <div className="info-strip">
+        {analysing ? (
+          <span className="muted">Analysing beats, key and chords…</span>
+        ) : (
+          <>
+            <span className="muted">Not analysed yet (BPM, key, chords).</span>
+            <button className="small" disabled={!canAnalyse} onClick={() => api.analyse([slug])}>
+              Analyse
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
+  const t = analysis.tempo;
+  const k = analysis.key;
+  return (
+    <div className="info-strip">
+      {t && (
+        <div className="info">
+          <span className="label">BPM</span>
+          <strong>{Math.round(t.bpm)}</strong>
+          {speed !== 1 && <span className="muted"> → {Math.round(t.bpm * speed)} at {Math.round(speed * 100)}%</span>}
+          {!t.steady && (
+            <span className="muted small-text" title="The tempo moves during the song">
+              {" "}
+              (drifts {Math.round(t.min_bpm)}–{Math.round(t.max_bpm)})
+            </span>
+          )}
+        </div>
+      )}
+      {t && (
+        <div className="info">
+          <span className="label">Time</span>
+          <strong>{t.time_signature}</strong>
+        </div>
+      )}
+      <div className="info" title={`Found from ${k.source}`}>
+        <span className="label">Key</span>
+        <strong>{k.name}</strong>
+        {k.confidence < 0.5 && <span className="muted small-text"> (or {k.alternative})</span>}
+      </div>
+      {nowChord && (
+        <div className="info chord-now">
+          <span className="label">Chord</span>
+          <strong>{nowChord}</strong>
+          {nextChord && <span className="muted"> → {nextChord}</span>}
+        </div>
+      )}
+      <div className="spacer" />
+      <button className="small ghost" disabled={!canAnalyse || analysing} onClick={() => api.analyse([slug])} title="Run the analysis again">
+        {analysing ? "Analysing…" : "Re-analyse"}
+      </button>
+    </div>
+  );
+}
+
+/** Bar and beat number at a position (bar 1 = the first downbeat). */
+function whereInBar(beats: number[], numbers: number[], downbeats: number[], t: number) {
+  let i = -1;
+  for (let k = 0; k < beats.length && beats[k] <= t + 0.001; k++) i = k;
+  if (i < 0) return null;
+  let bar = 0;
+  for (const d of downbeats) if (d <= t + 0.001) bar++;
+  return { bar: Math.max(bar, 0), beat: numbers[i] ?? 0 };
 }
 
 function RunDetails({ run }: { run: Run }) {

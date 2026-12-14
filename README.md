@@ -1,8 +1,8 @@
 # CBL Stems
 
-A local, RipX-style stem separator and practice tool for church use. Songs are split into vocals, bass, drums, guitar, piano and other on your own computer, then played back in a mixer in your browser. Later milestones add BPM/key detection, practice speed, loops and a piano roll.
+A local, RipX-style stem separator and practice tool for church use. Songs are split into vocals, bass, drums, guitar, piano and other on your own computer, then played back in a mixer in your browser, with the beat grid, BPM, key and chords, loops, slow-down and a click. A piano roll comes next.
 
-**Status: M1, the player.** Import songs, separate them, play the stems with volume/pan/mute/solo, and export stems or your own mix. The full plan is in [CLAUDE.md](CLAUDE.md), and progress is tracked in [NOTES.md](NOTES.md).
+**Status: M2, analysis + practice.** Import songs, separate them, play the stems with volume/pan/mute/solo, see bars, BPM, key and chords, loop sections and slow them down, and export stems or your own mix. The full plan is in [CLAUDE.md](CLAUDE.md), and progress is tracked in [NOTES.md](NOTES.md).
 
 ## Install (once)
 
@@ -36,6 +36,8 @@ Your browser opens at `http://127.0.0.1:8765`. Keep the Terminal window open whi
 
 - **Library:** drop songs onto the page (or click to choose files). After an import you're asked which model, device and stems to use; the separation runs in the background with a progress bar and can be cancelled.
 - **Song view:** one lane per stem with volume, pan, mute (M) and solo (S; alt-click solos just that one). Click a waveform to jump there. Keys: Space play/pause, Home back to start, ← → 5 seconds, E export. Mixer settings are saved with the song.
+- **Analysis** (runs by itself after separating): bars and beats, BPM, time signature, key and chords. The first analysis downloads the beat tracker (80 MB, once).
+- **Practice:** drag on the ruler to loop a section (it snaps to bars or beats; hold Shift for no snap), slow it down to 50% without changing pitch, and turn on a click that follows the song's own beat. Keys: L loop on/off, A/B loop start/end at the playhead, [ and ] speed, C click.
 - **Export:** your current mix as one stereo file (e.g. "everything but guitar"), or stem files, as 24-bit WAV or FLAC, for the whole song or a time range. Files go to the song's `exports` folder.
 
 To update: `git pull`, then `uv run cbl-stems app` again (it installs anything new by itself).
@@ -52,6 +54,10 @@ uv run cbl-stems separate "~/Music/song.wav" --duration 30
 
 # whole song, forcing the CPU (to measure the slow path)
 uv run cbl-stems separate "~/Music/song.wav" --device cpu
+
+# beats, BPM, key and chords of a song already in the library
+uv run cbl-stems analyse "falai"
+uv run --with essentia cbl-stems analyse "falai" --compare-key   # every key method side by side
 ```
 
 The stems go to `data/library/<song-name>/stems/<model-id>/` (inside the app folder) as 24-bit FLAC files. Next to them, `run.json` records the model, the device, the timings and a quality check.
@@ -81,4 +87,6 @@ While developing, `npm run dev` gives live reload at http://localhost:5173 (with
 ## Licences
 - App code: MIT.
 - `vendor/msst`: [ZFTurbo/Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training) (MIT).
+- `src/cbl_stems/beat_this`: [Beat This!](https://github.com/CPJKU/beat_this) (CPJKU, MIT; code and weights).
+- Speed change in the browser: [Signalsmith Stretch](https://signalsmith-audio.co.uk/code/stretch/) (MIT).
 - **Model weights have their own licences** (see `cbl-stems models`). Several are non-commercial only. That's fine for church use, but don't build anything commercial on them.

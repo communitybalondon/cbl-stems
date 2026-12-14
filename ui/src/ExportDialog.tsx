@@ -1,16 +1,24 @@
 import { useState, type CSSProperties } from "react";
 import { api, formatTime, stemColour, type ExportResult, type Mixer, type Run } from "./api";
 
-type Props = { slug: string; run: Run; mixer: Mixer; duration: number; onClose: () => void };
+type Props = {
+  slug: string;
+  run: Run;
+  mixer: Mixer;
+  duration: number;
+  loop: { start: number; end: number } | null;
+  onClose: () => void;
+};
 
 // Export the current mix, or stem files, as 24-bit WAV/FLAC (rendered by the engine at full quality).
-export default function ExportDialog({ slug, run, mixer, duration, onClose }: Props) {
+export default function ExportDialog({ slug, run, mixer, duration, loop, onClose }: Props) {
   const [kind, setKind] = useState<"mix" | "stems">("mix");
   const [format, setFormat] = useState<"wav" | "flac">("wav");
   const [stems, setStems] = useState<Set<string>>(new Set(run.stems));
   const [whole, setWhole] = useState(true);
-  const [from, setFrom] = useState("0:00");
-  const [to, setTo] = useState(formatTime(duration));
+  // With a loop set, the range starts out as the loop (handy for exporting one section).
+  const [from, setFrom] = useState(loop ? formatTime(loop.start, true) : "0:00");
+  const [to, setTo] = useState(loop ? formatTime(loop.end, true) : formatTime(duration));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<ExportResult | null>(null);
@@ -98,7 +106,7 @@ export default function ExportDialog({ slug, run, mixer, duration, onClose }: Pr
                   <input className="time" value={from} onFocus={() => setWhole(false)} onChange={(e) => setFrom(e.target.value)} />
                   to
                   <input className="time" value={to} onFocus={() => setWhole(false)} onChange={(e) => setTo(e.target.value)} />
-                  <span className="muted small-text">(m:ss)</span>
+                  <span className="muted small-text">(m:ss){loop ? " · starts as the loop" : ""}</span>
                 </label>
               </div>
             </div>

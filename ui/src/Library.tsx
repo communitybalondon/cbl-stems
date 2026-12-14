@@ -133,6 +133,8 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
             <tr>
               <th>Song</th>
               <th>Length</th>
+              <th>BPM</th>
+              <th>Key</th>
               <th>Stems</th>
               <th />
             </tr>
@@ -142,26 +144,35 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
               const job = activeJob(jobs, s.slug);
               const run = s.runs.find((r) => r.name === s.run);
               let status: ReactNode = <span className="muted">Not separated yet</span>;
-              if (run) status = <span>{run.model_name}{run.excerpt ? " (excerpt)" : ""} · {run.stems.length} stems</span>;
-              if (job?.state === "queued") status = <span className="accent">Queued</span>;
+              if (run) status = <span>{run.stems.length} stems{run.excerpt ? " (excerpt)" : ""}</span>;
+              const verb = job?.kind === "analyse" ? "Analysing" : "Separating";
+              if (job?.state === "queued") status = <span className="accent">{job.kind === "analyse" ? "Analysis queued" : "Queued"}</span>;
               if (job?.state === "running")
                 status = (
                   <span className="accent">
-                    {job.progress > 0 ? `Separating ${Math.round(job.progress * 100)}%` : job.message}
+                    {job.progress > 0 ? `${verb} ${Math.round(job.progress * 100)}%` : job.message}
                   </span>
                 );
+              const a = s.analysis;
               return (
                 <tr key={s.slug}>
                   <td>
                     {run ? <a href={`#/song/${encodeURIComponent(s.slug)}`}>{s.title}</a> : s.title}
                   </td>
                   <td className="muted">{formatDuration(s.duration)}</td>
+                  <td>{a?.bpm ? Math.round(a.bpm) : ""}</td>
+                  <td>{a?.key ?? ""}</td>
                   <td>{status}</td>
                   <td className="actions">
                     {run && (
                       <a className="button small primary" href={`#/song/${encodeURIComponent(s.slug)}`}>
                         Open
                       </a>
+                    )}
+                    {run && !a && (
+                      <button className="small" disabled={!!job} onClick={() => api.analyse([s.slug])} title="Find BPM, key and chords">
+                        Analyse
+                      </button>
                     )}
                     <button className="small" disabled={!!job} onClick={() => setSeparating([{ slug: s.slug, title: s.title }])}>
                       {run ? "Separate again…" : "Separate…"}

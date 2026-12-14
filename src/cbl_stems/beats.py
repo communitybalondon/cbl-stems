@@ -239,6 +239,13 @@ def clean_grid(beat_logits: torch.Tensor, down_logits: torch.Tensor,
     frames = dp_beats(act, period)
     if len(frames) < 4:
         return raw_beats, raw_downbeats
+    # Double-time check: if every other beat is clearly weaker, those are off-beats
+    # (an 8th-note groove), so the real beat is twice as long.
+    strength = act[frames]
+    even, odd = strength[0::2].mean(), strength[1::2].mean()
+    if min(even, odd) < 0.8 * max(even, odd) and 60 * FPS / (2 * period) >= 55:
+        period *= 2
+        frames = dp_beats(act, period)
     # downbeat probability at each beat (allow ±2 frames)
     dp = np.array([dact[max(0, f - 2): f + 3].max() for f in frames])
     best = None

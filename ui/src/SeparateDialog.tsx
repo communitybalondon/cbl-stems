@@ -19,7 +19,16 @@ export default function SeparateDialog({ songs, info, jobs, onClose }: Props) {
   const [jobIds, setJobIds] = useState<number[] | null>(null);
   const [error, setError] = useState("");
 
-  const myJobs = useMemo(() => jobs.filter((j) => jobIds?.includes(j.id)), [jobs, jobIds]);
+  // The jobs started here, plus the analysis that follows each separation.
+  const myJobs = useMemo(() => {
+    if (!jobIds) return [];
+    const mine = jobs.filter((j) => jobIds.includes(j.id));
+    const first = Math.min(...jobIds);
+    const followUps = jobs.filter(
+      (j) => j.kind === "analyse" && j.id > first && songs.some((s) => s.slug === j.slug),
+    );
+    return [...mine, ...followUps];
+  }, [jobs, jobIds, songs]);
   const autoName = info?.devices.find((d) => d.id === info.auto_device)?.name ?? "";
 
   async function start() {
@@ -133,7 +142,8 @@ export default function SeparateDialog({ songs, info, jobs, onClose }: Props) {
             {error && <p className="error-text">{error}</p>}
             <div className="buttons">
               <button onClick={onClose}>{allFinished ? "Close" : "Close (keeps running)"}</button>
-              {allFinished && songs.length === 1 && myJobs[0]?.state === "done" && (
+              {/* the song can be opened as soon as the stems exist; analysis fills in while you listen */}
+              {songs.length === 1 && myJobs[0]?.state === "done" && (
                 <a className="button primary" href={`#/song/${encodeURIComponent(songs[0].slug)}`} onClick={onClose}>
                   Open song
                 </a>
@@ -149,12 +159,15 @@ export default function SeparateDialog({ songs, info, jobs, onClose }: Props) {
 export function JobProgress({ job, showTitle = true }: { job: Job; showTitle?: boolean }) {
   const pct = Math.round(job.progress * 100);
   const running = job.state === "running";
+  const what = job.kind === "analyse" ? "Analysing" : "Separating";
   let status = job.message;
-  if (job.state === "queued") status = "Waiting for the job before it";
+  if (job.state === "queued") status = job.kind === "analyse" ? "Analysis queued" : "Waiting for the job before it";
   if (running && job.progress > 0) {
-    status = `Separating ${pct}%` + (job.eta_seconds != null ? ` · about ${formatDuration(job.eta_seconds)} left` : "");
+    status =
+      `${job.kind === "analyse" ? job.message : what} ${pct}%` +
+      (job.eta_seconds != null && job.kind === "separate" ? ` · about ${formatDuration(job.eta_seconds)} left` : "");
   }
-  if (job.state === "done") status = `Done in ${formatDuration(job.elapsed_seconds)}`;
+  if (job.state === "done") status = `${job.kind === "analyse" ? "Analysed" : "Separated"} in ${formatDuration(job.elapsed_seconds)}`;
   return (
     <div className={`job job-${job.state}`}>
       <div className="job-line">
