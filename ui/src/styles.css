@@ -205,3 +205,5 @@ button.zb.fit { width: auto; padding: 0 6px; font-size: 11px; }
 .scroller { display: flex; align-items: center; margin-top: 6px; }
 .scroller > div { display: flex; align-items: center; gap: 8px; padding-left: 12px; }
 .scroller input { flex: 1; }
+
+select.metre { font-size: 16px; font-weight: 600; padding: 2px 6px; }

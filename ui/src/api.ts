@@ -56,6 +56,17 @@ export type Analysis = {
   } | null;
   key: { name: string; confidence: number; alternative: string; source: string };
   chords?: { segments: ChordSegment[]; source: string };
+  metre?: string; // the most likely time signature
+  metres?: Record<string, Metre>; // every reading that makes sense (3/4 or 6/8, 4/4 or 12/8)
+};
+
+export type Metre = {
+  label: string;
+  note: string;
+  beats: number[];
+  downbeats: number[];
+  beat_numbers: number[];
+  tempo: NonNullable<Analysis["tempo"]>;
 };
 
 export type AnalysisSummary = { bpm: number | null; steady: boolean | null; time_signature: string | null; key: string | null };
@@ -68,10 +79,11 @@ export type PracticeSettings = {
   speed: number; // 1 = 100%
   click_on: boolean;
   click_db: number;
+  metre: string | null; // the time signature chosen by hand (null = the detected one)
 };
 
 export function defaultPractice(): PracticeSettings {
-  return { loop: null, loop_on: false, snap: "bar", speed: 1, click_on: false, click_db: -6 };
+  return { loop: null, loop_on: false, snap: "bar", speed: 1, click_on: false, click_db: -6, metre: null };
 }
 
 export type StemSettings = { volume_db: number; pan: number; mute: boolean; solo: boolean };

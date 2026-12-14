@@ -56,3 +56,50 @@ def test_key_of_a_chord_progression(tonic, mode, name):
     key = analysis.key_from_profile(analysis.chroma_profile(audio))
     assert key["name"] == name
     assert key["candidates"][0]["name"] == name
+
+
+FPS = 100.0
+
+
+def envelope(hits, length):
+    """A fake onset-strength curve with the given (time, strength) hits."""
+    env = np.zeros(int(length * FPS) + 10)
+    for t, s in hits:
+        env[int(t * FPS)] = s
+    return env
+
+
+def test_six_eight_read_from_fast_three_four():
+    # Eighth notes at 180 BPM, grouped in threes (what Beat This! gives for a 6/8 song).
+    eighth = 60 / 180
+    beats = np.arange(48) * eighth
+    groups = beats[::3]
+    # Bass hits on every other group (bar 1 of 6/8), starting with the SECOND group.
+    low = envelope([(t, 3.0 if i % 2 == 1 else 1.0) for i, t in enumerate(groups)], beats[-1] + 1)
+    env = envelope([(t, 1.0) for t in beats], beats[-1] + 1)   # nothing between the eighths
+    options, default = analysis.metre_options(beats, groups, 3, env, low, FPS, [])
+    assert default == "6/8"
+    six = options["6/8"]
+    assert six["tempo"]["bpm"] == pytest.approx(60, abs=0.5)        # dotted quarter = 180 / 3
+    assert six["downbeats"][0] == pytest.approx(groups[1], abs=1e-3)  # bar 1 where the bass is
+    assert six["tempo"]["time_signature"] == "6/8"
+    assert options["3/4"]["tempo"]["bpm"] == pytest.approx(180, abs=0.5)
+
+
+def test_waltz_with_eighth_notes_stays_three_four():
+    beat = 60 / 120
+    beats = np.arange(48) * beat
+    hits = [(t, 1.0) for t in beats] + [(t + beat / 2, 0.8) for t in beats]   # straight eighths
+    env = envelope(hits, beats[-1] + 1)
+    options, default = analysis.metre_options(beats, beats[::3], 3, env, env, FPS, [])
+    assert default == "3/4" and "6/8" in options
+
+
+def test_triplet_feel_four_is_twelve_eight():
+    beat = 60 / 70
+    beats = np.arange(40) * beat
+    hits = [(t, 1.0) for t in beats] + [(t + beat / 3, 0.7) for t in beats] + [(t + 2 * beat / 3, 0.7) for t in beats]
+    env = envelope(hits, beats[-1] + 1)
+    options, default = analysis.metre_options(beats, beats[::4], 4, env, env, FPS, [])
+    assert default == "12/8"
+    assert set(options) == {"4/4", "12/8", "6/8"}

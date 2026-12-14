@@ -187,20 +187,21 @@ class JobManager:
                         job.message = "Separating" if text.startswith("Chunk") else "Finding the beats"
                         if job.progress_started_at is None:  # the time-left estimate counts from here
                             job.progress_started_at = time.time()
-                    elif text.startswith(("Loading", "Out of memory", "Downloading", "Finding")):
+                    elif text.startswith(("Loading", "Out of memory", "Downloading", "Finding", "Working")):
                         job.message = text
                     self._changed()
 
             try:
                 run = self._run_fn(job, progress, should_cancel, log)
-                with self._lock:
-                    job.state, job.message, job.run, job.progress = "done", "Done", run, 1.0
                 if job.kind == "separate":
                     # The newest separation becomes the one the song view plays...
                     library.update_project(job.slug, {"run": run})
-                    # ...and the song is analysed straight after (beats, BPM, key).
+                    # ...and the song is analysed straight after (beats, BPM, key, chords).
+                    # Queued before this job shows as done, so nobody sees an idle gap.
                     if self.analyse_after_separation:
                         self.submit(job.slug, None, job.device, kind="analyse")
+                with self._lock:
+                    job.state, job.message, job.run, job.progress = "done", "Done", run, 1.0
             except Exception as e:  # noqa: BLE001
                 cancelled = type(e).__name__ == "Cancelled" or job.cancel_requested
                 with self._lock:

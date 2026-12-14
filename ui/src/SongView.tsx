@@ -213,14 +213,16 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
   const allLoaded = loadedStems.length === run.stems.length;
 
   // --- beat grid in this run's time (an excerpt starts later in the song) -------------
+  // The time signature in use: chosen by hand, or the detected one.
+  const metre = (analysis && practice.metre && analysis.metres?.[practice.metre]) || analysis;
   const grid = useMemo(() => {
-    if (!analysis) return null;
+    if (!analysis || !metre) return null;
     const shift = (t: number) => t - (run.start || 0);
-    const beats = analysis.beats.map(shift);
-    const downbeats = analysis.downbeats.map(shift).filter((t) => t >= -0.01);
+    const beats = metre.beats.map(shift);
+    const downbeats = metre.downbeats.map(shift).filter((t) => t >= -0.01);
     const chords = (analysis.chords?.segments ?? []).map((s) => ({ ...s, start: shift(s.start), end: shift(s.end) }));
-    return { beats, downbeats, numbers: analysis.beat_numbers, chords };
-  }, [analysis, run.start]);
+    return { beats, downbeats, numbers: metre.beat_numbers, chords };
+  }, [analysis, metre, run.start]);
 
   const lineGrid: Grid | null = useMemo(() => (grid ? { beats: grid.beats, bars: grid.downbeats } : null), [grid]);
 
@@ -508,6 +510,9 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
     <>
       <InfoStrip
         analysis={analysis}
+        tempo={metre?.tempo ?? null}
+        metreLabel={practice.metre && analysis?.metres?.[practice.metre] ? practice.metre : analysis?.metre ?? null}
+        onMetre={(m) => setPractice((p) => ({ ...p, metre: m === analysis?.metre ? null : m }))}
         analysing={analysing}
         canAnalyse={canAnalyse}
         speed={practice.speed}
@@ -779,6 +784,9 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
 
 function InfoStrip({
   analysis,
+  tempo,
+  metreLabel,
+  onMetre,
   analysing,
   canAnalyse,
   speed,
@@ -787,6 +795,9 @@ function InfoStrip({
   nextChord,
 }: {
   analysis: Analysis | null;
+  tempo: Analysis["tempo"];
+  metreLabel: string | null;
+  onMetre: (label: string) => void;
   analysing: boolean;
   canAnalyse: boolean;
   speed: number;
@@ -810,8 +821,10 @@ function InfoStrip({
       </div>
     );
   }
-  const t = analysis.tempo;
+  const t = tempo;
   const k = analysis.key;
+  const metres = analysis.metres ? Object.keys(analysis.metres) : [];
+  const note = metreLabel && analysis.metres?.[metreLabel]?.note;
   return (
     <div className="info-strip">
       {t && (
@@ -828,9 +841,26 @@ function InfoStrip({
         </div>
       )}
       {t && (
-        <div className="info">
+        <div className="info" title={note || undefined}>
           <span className="label">Time</span>
-          <strong>{t.time_signature}</strong>
+          {metres.length > 1 ? (
+            <select
+              className="metre"
+              value={metreLabel ?? t.time_signature}
+              onChange={(e) => onMetre(e.target.value)}
+              title="Detected time signature. Change it if it's wrong: the bars, click and loop snap follow."
+            >
+              {metres.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                  {m === analysis.metre ? " (detected)" : ""}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <strong>{t.time_signature}</strong>
+          )}
+          {note && <span className="muted small-text">{note.split(";")[0]}</span>}
         </div>
       )}
       <div className="info" title={`Found from ${k.source}`}>

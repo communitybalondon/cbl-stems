@@ -2,7 +2,8 @@
 
 - Beats and downbeats come from Beat This! on the full mix (beats.py).
 - BPM is a summary of the beat grid: the median, plus the range if the tempo moves.
-- The time signature is the most common number of beats between downbeats.
+- The time signature is the most common number of beats between downbeats, then
+  re-read as 6/8 or 12/8 when the rhythm says so (see metre_options).
 - Chords: see chords.py.
 - The key is found from the separated stems *without the drums* (a cleaner
   harmonic picture than the full mix), by comparing the song's pitch-class
@@ -91,6 +92,90 @@ def tempo_summary(beats: np.ndarray, downbeats: np.ndarray) -> dict | None:
         "time_signature": TIME_SIGNATURES.get(beats_per_bar, f"{beats_per_bar}/4"),
         "bars_consistent": round(float(np.mean(np.array(counts) == beats_per_bar)), 2) if counts else None,
     }
+
+
+# --- metre: 3/4 or 6/8, 4/4 or 12/8 ------------------------------------------------------
+# Beat This! only knows bars of 3 or 4 beats. A 6/8 song usually comes out as "3/4" at a
+# fast tempo (it counts the eighth notes; each "bar" is really one dotted-quarter beat).
+# We offer every reading that makes sense, pick a default, and the player lets you switch.
+
+def onset_envelopes(mono: np.ndarray, sr: int) -> tuple[np.ndarray, np.ndarray, float]:
+    """How much new sound starts at each moment: all frequencies, and bass only (kick, bass)."""
+    import librosa
+
+    hop = 220
+    env = librosa.onset.onset_strength(y=mono, sr=sr, hop_length=hop)
+    low = librosa.onset.onset_strength(y=mono, sr=sr, hop_length=hop, fmax=200, n_mels=32)
+    return env, low, sr / hop
+
+
+def _strength_at(env: np.ndarray, fps: float, t: float, width: float = 0.04) -> float:
+    i, k = int(t * fps), max(1, int(width * fps))
+    return float(env[max(0, i - k): i + k + 1].max()) if 0 <= i < len(env) else 0.0
+
+
+def subdivision(env: np.ndarray, fps: float, beats: np.ndarray) -> tuple[float, float]:
+    """Average onset strength halfway through each beat, and at its thirds.
+    Half > thirds: the beat splits in two (straight). Thirds > half: it splits in three (triplet feel)."""
+    half, third = [], []
+    for a, b in zip(beats[:-1], beats[1:]):
+        d = b - a
+        half.append(_strength_at(env, fps, a + d / 2))
+        third.append((_strength_at(env, fps, a + d / 3) + _strength_at(env, fps, a + 2 * d / 3)) / 2)
+    return (float(np.mean(half)) if half else 0.0), (float(np.mean(third)) if third else 0.0)
+
+
+def _grid(label: str, beats: np.ndarray, downbeats: np.ndarray, beats_per_bar: int, note: str = "") -> dict:
+    tempo = tempo_summary(beats, downbeats) or {}
+    tempo.update(time_signature=label, beats_per_bar=beats_per_bar)
+    return {
+        "label": label,
+        "note": note,
+        "beats": [round(float(b), 3) for b in beats],
+        "downbeats": [round(float(d), 3) for d in downbeats],
+        "beat_numbers": beat_numbers(beats, downbeats, beats_per_bar),
+        "tempo": tempo,
+    }
+
+
+def metre_options(beats: np.ndarray, downbeats: np.ndarray, beats_per_bar: int, env: np.ndarray,
+                  low: np.ndarray, fps: float, chord_starts: list[float]) -> tuple[dict[str, dict], str]:
+    """The ways to read this beat grid, and which one is most likely."""
+    tempo = tempo_summary(beats, downbeats)
+    bpm = tempo["bpm"] if tempo else 0
+    half, third = subdivision(env, fps, beats)
+    options: dict[str, dict] = {}
+
+    if beats_per_bar == 3:
+        options["3/4"] = _grid("3/4", beats, downbeats, 3)
+        # 6/8: each "bar" of three is one dotted-quarter beat; two of them make the bar.
+        groups = downbeats
+        if len(groups) >= 4:
+            changes = np.array(chord_starts) if chord_starts else np.array([-99.0])
+            strength = np.array([_strength_at(low, fps, t) for t in groups])
+            strength = strength / max(float(strength.mean()), 1e-9)
+            changed = np.array([float(np.min(np.abs(changes - t)) < 0.08) for t in groups])
+            # Bar 1 is where the bass hits harder and the chords tend to change.
+            score = [strength[p::2].mean() + changed[p::2].mean() for p in (0, 1)]
+            phase = int(np.argmax(score))
+            options["6/8"] = _grid("6/8", groups, groups[phase::2], 2,
+                                   note=f"dotted-quarter beat; eighth notes at {bpm:g} BPM")
+        # The pulse is eighth notes if it's fast, or if nothing splits it in two.
+        eighths = bpm >= 160 or (bpm >= 105 and half < 1.15 * third)
+        default = "6/8" if eighths and "6/8" in options else "3/4"
+    elif beats_per_bar == 4:
+        options["4/4"] = _grid("4/4", beats, downbeats, 4)
+        if bpm <= 110:  # a dotted-quarter beat faster than that isn't a real 12/8 or 6/8
+            options["12/8"] = _grid("12/8", beats, downbeats, 4, note="dotted-quarter beat, triplet feel")
+            numbers = beat_numbers(beats, downbeats, 4)
+            halves = np.array([b for b, n in zip(beats, numbers) if n in (1, 3)])
+            options["6/8"] = _grid("6/8", beats, halves, 2, note="dotted-quarter beat")
+        default = "12/8" if "12/8" in options and third > 1.25 * half else "4/4"
+    else:
+        label = TIME_SIGNATURES.get(beats_per_bar, f"{beats_per_bar}/4")
+        options[label] = _grid(label, beats, downbeats, beats_per_bar)
+        default = label
+    return options, default
 
 
 # --- key ------------------------------------------------------------------------------
@@ -206,6 +291,20 @@ def analyse(slug: str, device_pref: str = "auto", *,
     from . import chords as chord_finder
 
     chord_info = chord_finder.detect_for_song(slug, beats, numbers, key["name"], log=log)
+    report(0.95)
+
+    log("Working out the time signature")
+    env, low, fps = onset_envelopes(mix.mean(axis=0), beat_tracker.SAMPLE_RATE)
+    metres, metre = metre_options(
+        beats, downbeats, tempo["beats_per_bar"] if tempo else 4, env, low, fps,
+        [c["start"] for c in chord_info.get("segments", [])],
+    )
+    chosen = metres[metre]
+    if metre not in ("3/4", "4/4") and chosen["beats"] != [round(float(b), 3) for b in beats]:
+        # 6/8 read from "fast 3/4": find the chords again on the real (dotted-quarter)
+        # beats and bars, so they change on the beat instead of flickering on eighth notes.
+        chord_info = chord_finder.detect_for_song(
+            slug, np.array(chosen["beats"]), chosen["beat_numbers"], key["name"], log=log)
     report(1.0)
 
     result = {
@@ -214,10 +313,13 @@ def analyse(slug: str, device_pref: str = "auto", *,
         "duration": round(duration, 2),
         "device": devices.describe(device),
         "seconds": round(time.perf_counter() - t0, 1),
-        "beats": [round(float(b), 3) for b in beats],
-        "downbeats": [round(float(d), 3) for d in downbeats],
-        "beat_numbers": numbers,
-        "tempo": tempo,
+        # The grid of the most likely time signature (all of them are under "metres").
+        "beats": chosen["beats"],
+        "downbeats": chosen["downbeats"],
+        "beat_numbers": chosen["beat_numbers"],
+        "tempo": chosen["tempo"],
+        "metre": metre,
+        "metres": metres,
         "key": key,
         "chords": chord_info,
     }

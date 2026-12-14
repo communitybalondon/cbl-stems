@@ -30,7 +30,9 @@
   Holy Night and O Come All Ye Faithful look swapped in the owner's list (asked him to confirm). If confirmed, all methods are 3/3; we keep librosa + Krumhansl (no extra dependency).
 - **"Chords early":** chord changes line up with bass-note onsets in the stems (median −0.03 to 0.00 s on all three songs), so the detection isn't early. The display was: the playhead used the audio clock, which runs ahead of the speakers by the output latency (tens of ms; 150–250 ms on Bluetooth/AirPods). The playhead, bar/beat and current chord now follow what is actually heard (`getOutputTimestamp`), and the footer shows the measured output delay.
 - Restarting with Ctrl+C sometimes moved the app to port 8766 (the port was still marked busy for a moment); it now reuses 8765.
-- Observation: O Holy Night (12/8) comes out as "3/4 at 177 BPM": Beat This! counts the eighth notes, so each "bar" is really one dotted-quarter beat. A compound-metre fix (6/8, 12/8) would be a small follow-up.
+- **6/8 and 12/8 (owner: "we do a lot of 3/4 and 6/8"):** `analysis.metre_options`. When Beat This! gives bars of 3, we also build a 6/8 reading (each group of three eighths = one dotted-quarter beat, two per bar; bar 1 = where the bass hits harder and chords change). Default 6/8 when the pulse is fast (≥160) or nothing splits it in two (≥105 BPM); otherwise 3/4. Bars of 4 at ≤110 BPM also get 12/8 and 6/8 readings (12/8 by default when the beat splits in three). The time signature is a drop-down in the song view (bars, click, loop snap follow it), saved per song. In 6/8 the chords are found again on the dotted-quarter grid (O Holy Night: 211 → 136 chord changes, now on bars/half-bars).
+  - O Holy Night → 6/8 at 59 BPM ✓. Se Cristo Comigo Vai → 6/8 at 46 (3/4 at 138 offered): owner to confirm. Cantai and O Come All Ye Faithful → 4/4 ✓.
+- Fixed a test race: the analysis after a separation is now queued before the separation shows as done.
 
 ### Owner's checklist for M2 (on the Mac)
 1. **Restart** `uv run cbl-stems app` (Ctrl+C first if it's running), open a song, press **Analyse**/**Re-analyse** (or `uv run cbl-stems analyse falai`), and note the time on the Apple GPU.
