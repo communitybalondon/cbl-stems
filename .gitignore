@@ -8,6 +8,7 @@ dist/
 build/
 
 # Never commit models or audio
+/data/
 *.ckpt
 *.th
 *.pt

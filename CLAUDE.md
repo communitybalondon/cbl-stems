@@ -47,14 +47,14 @@ src/cbl_stems/
   downloads.py    downloads with mirrors, resume and sha256 checks
   audio_io.py     reads any audio (soundfile, ffmpeg fallback), writes 24-bit FLAC
   devices.py      cuda -> mps -> cpu
-  paths.py        ~/CBLStems (override with CBL_STEMS_HOME)
+  paths.py        data/ inside the app folder (override with CBL_STEMS_HOME)
 models/registry.yaml   built-in model list
 vendor/msst            submodule, pinned
 tests/                 pytest (no model weights needed)
 ```
 
 ## Model registry
-`models/registry.yaml` (built in) plus `~/CBLStems/models/registry.local.yaml` (your own models; same id overrides):
+`models/registry.yaml` (built in) plus `data/models/registry.local.yaml` (your own models; same id overrides):
 ```yaml
 default: bs-roformer-sw
 models:
@@ -67,7 +67,7 @@ models:
     license: "..."
     trusted_pickle: false              # true only for official files that can't load in safe mode
 ```
-- Model files live in `~/CBLStems/models/<id>/` (not in git).
+- Model files live in `data/models/<id>/` (the `data/` folder is ignored by git).
 - **If sha256 is blank,** the hash is recorded on first download (`checksums.json`) and checked every time after that.
 - **Weights load in PyTorch's safe mode** (`weights_only=True`), so a checkpoint can't run hidden code. `trusted_pickle` is the explicit opt-out.
 - **Model manager screen (M4):** list the models, download (with sha256 check), add a local model (pick `.ckpt` + `.yaml`, choose architecture), set the default, and delete.
@@ -76,7 +76,7 @@ models:
 
 ## Song project format (one folder per song)
 ```
-~/CBLStems/library/<song-slug>/
+data/library/<song-slug>/
   source.<ext>              original file, untouched
   stems/<model-id>/<stem>.flac   24-bit FLAC; runs from several models can sit side by side
   stems/<model-id>/run.json      model, device, timings, gain_db, residual_db

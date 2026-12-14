@@ -151,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("song")
     s.add_argument("--model", help="model id (default model if omitted)")
     s.add_argument("--device", default="auto", choices=["auto", "cuda", "mps", "cpu"])
-    s.add_argument("--out", help="song folder (default ~/CBLStems/library/<song-name>)")
+    s.add_argument("--out", help="song folder (default data/library/<song-name>)")
     s.add_argument("--start", type=float, default=0.0, help="start at this many seconds")
     s.add_argument("--duration", type=float, help="only process this many seconds (good for quick tests)")
     s.add_argument("--chunk-seconds", type=float, help="override chunk length (smaller = less memory)")

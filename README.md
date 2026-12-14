@@ -41,7 +41,7 @@ uv run cbl-stems separate "~/Music/song.wav" --duration 30
 uv run cbl-stems separate "~/Music/song.wav" --device cpu
 ```
 
-The stems go to `~/CBLStems/library/<song-name>/stems/<model-id>/` as 24-bit FLAC files. Next to them, `run.json` records the model, the device, the timings and a quality check.
+The stems go to `data/library/<song-name>/stems/<model-id>/` (inside the app folder) as 24-bit FLAC files. Next to them, `run.json` records the model, the device, the timings and a quality check.
 
 ### Using a different or newer model
 - **One already listed:** `uv run cbl-stems download <model-id>`, then add `--model <model-id>` when you separate.
@@ -53,7 +53,7 @@ The stems go to `~/CBLStems/library/<song-name>/stems/<model-id>/` as 24-bit FLA
   ```
 - **A brand-new architecture:** update the vendored separation code with `git -C vendor/msst pull origin main`.
 
-Models live in `~/CBLStems/models`. Keep a backup of the ones you rely on, because hosting accounts disappear.
+Models live in `data/models`. The whole `data/` folder is ignored by git. Keep a backup of the ones you rely on, because hosting accounts disappear.
 
 ## Licences
 - App code: MIT.

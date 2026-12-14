@@ -14,8 +14,12 @@ BUILTIN_REGISTRY = REPO_ROOT / "models" / "registry.yaml"
 
 
 def app_home() -> Path:
-    """Folder for models and (later) the song library. Default: ~/CBLStems."""
-    return Path(os.environ.get("CBL_STEMS_HOME", Path.home() / "CBLStems")).expanduser()
+    """Folder for models and the song library.
+
+    Default: the `data` folder inside the app folder, so everything stays in one
+    place (git ignores it). Set CBL_STEMS_HOME to put it somewhere else.
+    """
+    return Path(os.environ.get("CBL_STEMS_HOME", REPO_ROOT / "data")).expanduser()
 
 
 def models_dir() -> Path:
