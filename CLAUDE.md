@@ -101,7 +101,7 @@ models:
 - Model files live in `data/models/<id>/` (the `data/` folder is ignored by git).
 - **If sha256 is blank,** the hash is recorded on first download (`checksums.json`) and checked every time after that.
 - **Weights load in PyTorch's safe mode** (`weights_only=True`), so a checkpoint can't run hidden code. `trusted_pickle` is the explicit opt-out.
-- **Model manager screen (M4):** list the models, download (with sha256 check), add a local model (pick `.ckpt` + `.yaml`, choose architecture), set the default, and delete.
+- **Model manager screen (M5):** list the models, download (with sha256 check), add a local model (pick `.ckpt` + `.yaml`, choose architecture), set the default, and delete.
 - Each separation job writes `run.json` (model, device, versions, timings, residual check), so results can be compared later.
 - **Keep a local backup copy of every checkpoint you use.** The original upload of BS-RoFormer SW has already moved once when the author's account was deleted.
 
@@ -114,8 +114,8 @@ data/library/<song-slug>/
   analysis.json             beats, downbeats, beat numbers, BPM summary, key (+ confidence), chords, metres   (M2)
   lyrics.json               words with times (Whisper), pasted lyrics                     (M3)
   cifra.json                chord chart: sections, lines, words with chords, interludes   (M3)
-  notes/<stem>.json         note events: start, end, pitch, velocity/confidence          (M3)
-  notes/<stem>.mid          optional MIDI export                                         (M3)
+  notes/<stem>.json         note events: start, end, pitch, velocity/confidence          (M4)
+  notes/<stem>.mid          optional MIDI export                                         (M4)
   project.json              mixer settings, loops/markers, chosen model run, UI state     (M1)
 ```
 `gain_db` in run.json: if any stem would clip in a 24-bit file, all stems are turned down by the same amount and the player turns them back up, so the stems still add up to the mix.
