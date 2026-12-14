@@ -14,6 +14,7 @@ M4 tested on the Mac: bass and vocal lines sit where they're played; guitar/pian
   - On the CPU, batches are now always 1 (HTDemucs's config asks for 8, which ran Claude's 8 GB workspace out of memory; batching doesn't speed up a CPU). `PYTORCH_ENABLE_MPS_FALLBACK=1` is set so an operation the Apple GPU lacks runs on the CPU instead of failing.
 - **A/B in the song view:** the A/B button (or X) switches to the other separation at the same spot, still playing, same zoom; faders/mutes/solos carry over by stem name. Decoded stems of the last two separations stay in memory: the first switch decodes (1.6 s here), later ones take 0.2 s. A line under the title shows the model, device, time taken, how close the stems add back up to the original, and the date.
 - Command line: `cbl-stems verify [MODEL]`, `cbl-stems delete-model MODEL`.
+- **First Mac run failed to resolve:** demucs pins numpy < 2 on Intel Macs, and uv locks for every platform. Fixed with `[tool.uv] environments` (Apple Silicon Macs, Windows, Linux). Intel Macs were never possible anyway (torch >= 2.6 has no Intel Mac builds). Checked here: the lock resolves for all three, and demucs's compiled helpers (sphn, lameenc) have ready-made wheels for macOS arm64 and Windows on Python 3.13.
 
 ### Owner's checklist for M5 (on the Mac)
 1. Ctrl+C, `uv run cbl-stems app` (installs demucs; commit uv.lock afterwards).

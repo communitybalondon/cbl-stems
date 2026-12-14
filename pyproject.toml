@@ -52,6 +52,16 @@ packages = ["src/cbl_stems"]
 # Windows: PyPI only has a CPU build, so take the CUDA build from PyTorch's own
 #          index. It still runs on CPU when there is no NVIDIA GPU.
 # cu126 supports the RTX 2080 (Turing). If uv can't find a wheel, try cu128.
+[tool.uv]
+# The platforms CBL Stems runs on. Intel Macs are left out: PyTorch stopped making
+# builds for them (we need torch >= 2.6), and some packages (demucs) pin old
+# versions there, which would stop uv from resolving at all.
+environments = [
+  "sys_platform == 'darwin' and platform_machine == 'arm64'",
+  "sys_platform == 'win32'",
+  "sys_platform == 'linux'",
+]
+
 [tool.uv.sources]
 torch = [{ index = "pytorch-cu126", marker = "sys_platform == 'win32'" }]
 
