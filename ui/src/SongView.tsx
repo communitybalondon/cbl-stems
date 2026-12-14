@@ -719,6 +719,11 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
           <button className={`small ${practice.speed === 1 ? "ghost" : ""}`} onClick={() => setSpeed(1)} title="Back to 100%">
             {Math.round(practice.speed * 100)}%
           </button>
+          {practice.speed !== 1 && (
+            <button className="small reset-btn" onClick={() => setSpeed(1)} title="Back to 100% (normal speed)">
+              ↺ Reset
+            </button>
+          )}
         </div>
 
         <div className="tgroup" title="Key change in semitones; the key and chords follow (, and . keys)">
@@ -736,6 +741,15 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
           <button className="small" onClick={() => setTranspose(practice.transpose + 1)} disabled={practice.transpose >= 6}>
             +
           </button>
+          {practice.transpose !== 0 && (
+            <button
+              className="small reset-btn"
+              onClick={() => setTranspose(0)}
+              title={`Back to the original key${analysis ? ` (${analysis.key.name})` : ""}`}
+            >
+              ↺ Original{analysis ? ` (${analysis.key.name})` : ""}
+            </button>
+          )}
         </div>
 
         <div className="tgroup">

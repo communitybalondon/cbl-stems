@@ -211,12 +211,18 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
         except KeyError as e:
             raise _not_found(e)
 
+    @app.get("/api/search")
+    def search_songs(q: str = ""):
+        return library.search(q)
+
     @app.put("/api/songs/{slug}/project")
     def save_project(slug: str, changes: dict):
         try:
             return library.update_project(slug, changes)
         except KeyError as e:
             raise _not_found(e)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
     @app.delete("/api/songs/{slug}")
     def remove(slug: str):

@@ -303,3 +303,14 @@ details.advanced summary { cursor: pointer; color: var(--muted); }
 .songs-folder .warning { margin-top: 10px; }
 ul.how { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
 .buttons.left { justify-content: flex-start; }
+
+/* --- library: search, rename --- */
+.search-row { display: flex; align-items: center; gap: 12px; margin: 8px 0 10px; }
+input.search { font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; width: min(420px, 100%); }
+.title-cell .rename-btn { opacity: 0; margin-left: 6px; }
+.title-cell:hover .rename-btn, .rename-btn:focus { opacity: 0.8; }
+.icon-btn { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 4px; font-size: 13px; }
+.icon-btn:hover { color: var(--text); }
+input.rename { width: 100%; max-width: 360px; }
+.hit-line { color: var(--muted); font-size: 12px; font-style: italic; margin-top: 2px; }
+.reset-btn { color: var(--accent); }

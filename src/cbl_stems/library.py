@@ -106,11 +106,30 @@ def update_project(slug: str, changes: dict) -> dict:
     """Merge the given top-level keys into project.json (only keys the app owns)."""
     folder = song_dir(slug)
     data = read_project(folder)
+    if "title" in changes:
+        title = " ".join(str(changes["title"] or "").split())[:200]
+        if not title:
+            raise ValueError("The song needs a name.")
+        changes = {**changes, "title": title}
+        _retitle_cifra(folder, title)
     for key in ("title", "run", "mixer", "ui"):
         if key in changes:
             data[key] = changes[key]
     write_project(folder, data)
     return data
+
+
+def _retitle_cifra(folder: Path, title: str) -> None:
+    """The cifra keeps the title for its PDF heading: follow a rename."""
+    p = folder / "cifra.json"
+    if not p.is_file():
+        return
+    try:
+        cifra = json.loads(p.read_text(encoding="utf-8"))
+        cifra["title"] = title
+        p.write_text(json.dumps(cifra, ensure_ascii=False, indent=1), encoding="utf-8")
+    except (OSError, json.JSONDecodeError):
+        pass
 
 
 # --- import -------------------------------------------------------------------
@@ -258,7 +277,73 @@ def song_summary(folder: Path) -> dict:
             "key": (analysis.get("key") or {}).get("name"),
         },
         "modified": max((p.stat().st_mtime for p in [folder, *folder.glob("stems/*")]), default=0),
+        # The key change and speed last used in the player (shown in the library).
+        "transpose": int((project.get("ui") or {}).get("transpose") or 0),
+        "speed": float((project.get("ui") or {}).get("speed") or 1.0),
+        "has_lyrics": (folder / "lyrics.json").is_file() or (folder / "cifra.json").is_file(),
     }
+
+
+# --- search ----------------------------------------------------------------------
+def _plain(text: str) -> str:
+    """Lower case, no accents, only letters/digits/spaces: "Coração!" -> "coracao"."""
+    import unicodedata
+
+    text = unicodedata.normalize("NFD", text)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch)).lower()
+    return " ".join("".join(ch if ch.isalnum() else " " for ch in text).split())
+
+
+def lyric_lines(folder: Path) -> list[str]:
+    """Every lyrics line known for a song: the cifra (with any edits), pasted lyrics,
+    and what Whisper heard. Duplicates removed."""
+    lines: list[str] = []
+    for name in ("cifra.json", "lyrics.json"):
+        p = folder / name
+        if not p.is_file():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        for b in data.get("blocks") or []:
+            if b.get("type") == "line":
+                lines.append(" ".join(w.get("text", "") for w in b.get("words") or []))
+        lines += [ln for ln in (data.get("pasted_text") or "").splitlines() if ln.strip() and not ln.strip().startswith("[")]
+        words = data.get("words") or []
+        for ln in data.get("lines") or []:
+            lines.append(" ".join(w.get("text", "") for w in words[ln.get("first", 0): ln.get("last", -1) + 1]))
+    seen, out = set(), []
+    for ln in lines:
+        key = _plain(ln)
+        if key and key not in seen:
+            seen.add(key)
+            out.append(ln.strip())
+    return out
+
+
+def search(query: str) -> list[dict]:
+    """Songs whose title or lyrics contain every word of the query (accents and case
+    ignored). For a lyrics match, the line that matches best is returned to show."""
+    terms = _plain(query).split()
+    if not terms:
+        return []
+    found = []
+    for folder in sorted(p for p in library_dir().iterdir() if p.is_dir() and not p.name.startswith(".")):
+        title = read_project(folder).get("title") or folder.name.replace("-", " ")
+        plain_title = _plain(title)
+        lines = lyric_lines(folder)
+        plain_lines = [_plain(ln) for ln in lines]
+        everything = " ".join([plain_title, *plain_lines])
+        if not all(t in everything for t in terms):
+            continue
+        in_title = all(t in plain_title for t in terms)
+        line = None
+        if not in_title and lines:
+            best = max(range(len(lines)), key=lambda i: sum(t in plain_lines[i] for t in terms))
+            line = lines[best]
+        found.append({"slug": folder.name, "in_title": in_title, "line": line})
+    return found
 
 
 def list_songs() -> list[dict]:

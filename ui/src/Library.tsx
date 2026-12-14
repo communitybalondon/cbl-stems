@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, formatDuration, type EngineInfo, type Job, type Song } from "./api";
+import { api, formatDuration, type EngineInfo, type Job, type SearchHit, type Song } from "./api";
+import { semitoneLabel, transposeKey } from "./music";
 import SeparateDialog, { JobProgress } from "./SeparateDialog";
 import { activeJob } from "./useJobs";
 import { quitApp } from "./lifecycle";
@@ -15,6 +16,37 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
   const [dragging, setDragging] = useState(false);
   const [separating, setSeparating] = useState<{ slug: string; title: string }[] | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<Map<string, SearchHit> | null>(null); // null = no search
+  const [renaming, setRenaming] = useState<{ slug: string; title: string } | null>(null);
+
+  // Search titles and lyrics (in the engine), a moment after typing stops.
+  useEffect(() => {
+    if (!query.trim()) {
+      setHits(null);
+      return;
+    }
+    const t = setTimeout(() => {
+      api
+        .search(query)
+        .then((found) => setHits(new Map(found.map((h) => [h.slug, h]))))
+        .catch((e) => setError(String(e.message ?? e)));
+    }, 200);
+    return () => clearTimeout(t);
+  }, [query, songs]);
+
+  async function saveTitle() {
+    if (!renaming) return;
+    const { slug, title } = renaming;
+    setRenaming(null);
+    if (!title.trim() || title.trim() === songs?.find((s) => s.slug === slug)?.title) return;
+    try {
+      await api.saveProject(slug, { title: title.trim() });
+      refresh();
+    } catch (e) {
+      setError(String((e as Error).message));
+    }
+  }
 
   const refresh = useCallback(() => {
     api.songs().then(setSongs).catch((e) => setError(String(e.message ?? e)));
@@ -137,19 +169,37 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
       {error && <div className="banner error">{error}</div>}
       {songs && songs.length === 0 && <p className="empty">The library is empty. Import a song to start.</p>}
       {songs && songs.length > 0 && (
+        <div className="search-row">
+          <input
+            type="search"
+            className="search"
+            placeholder="Search titles and lyrics…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+          />
+          {hits && (
+            <span className="muted small-text">
+              {hits.size} of {songs.length} songs
+            </span>
+          )}
+        </div>
+      )}
+      {songs && songs.length > 0 && hits?.size === 0 && <p className="empty">No song has “{query.trim()}” in its title or lyrics.</p>}
+      {songs && songs.length > 0 && hits?.size !== 0 && (
         <table className="songs">
           <thead>
             <tr>
               <th>Song</th>
               <th>Length</th>
               <th>BPM</th>
-              <th>Key</th>
+              <th title="The key it was found in; → the key you last played it in">Key</th>
               <th>Stems</th>
               <th />
             </tr>
           </thead>
           <tbody>
-            {songs.map((s) => {
+            {songs.filter((s) => !hits || hits.has(s.slug)).map((s) => {
               const job = activeJob(jobs, s.slug);
               const run = s.runs.find((r) => r.name === s.run);
               let status: ReactNode = <span className="muted">Not separated yet</span>;
@@ -163,14 +213,57 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
                   </span>
                 );
               const a = s.analysis;
+              const hit = hits?.get(s.slug);
               return (
                 <tr key={s.slug}>
-                  <td>
-                    {run ? <a href={`#/song/${encodeURIComponent(s.slug)}`}>{s.title}</a> : s.title}
+                  <td className="title-cell">
+                    {renaming?.slug === s.slug ? (
+                      <input
+                        type="text"
+                        className="rename"
+                        value={renaming.title}
+                        autoFocus
+                        onChange={(e) => setRenaming({ slug: s.slug, title: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void saveTitle();
+                          if (e.key === "Escape") setRenaming(null);
+                        }}
+                        onBlur={() => void saveTitle()}
+                      />
+                    ) : (
+                      <>
+                        {run ? <a href={`#/song/${encodeURIComponent(s.slug)}`}>{s.title}</a> : s.title}
+                        <button
+                          className="icon-btn rename-btn"
+                          title="Rename"
+                          aria-label={`Rename ${s.title}`}
+                          onClick={() => setRenaming({ slug: s.slug, title: s.title })}
+                        >
+                          ✎
+                        </button>
+                      </>
+                    )}
+                    {hit?.line && <div className="hit-line">“{hit.line}”</div>}
                   </td>
                   <td className="muted">{formatDuration(s.duration)}</td>
-                  <td>{a?.bpm ? Math.round(a.bpm) : ""}</td>
-                  <td>{a?.key ?? ""}</td>
+                  <td>
+                    {a?.bpm ? Math.round(a.bpm) : ""}
+                    {a?.bpm && s.speed !== 1 ? (
+                      <span className="accent" title={`Last played at ${Math.round(s.speed * 100)}%`}>
+                        {" "}
+                        → {Math.round(a.bpm * s.speed)}
+                      </span>
+                    ) : null}
+                  </td>
+                  <td>
+                    {a?.key ?? ""}
+                    {a?.key && s.transpose !== 0 ? (
+                      <span className="accent" title={`Last played ${semitoneLabel(s.transpose)} semitones`}>
+                        {" "}
+                        → {transposeKey(a.key, s.transpose)}
+                      </span>
+                    ) : null}
+                  </td>
                   <td>{status}</td>
                   <td className="actions">
                     {run && (

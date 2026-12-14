@@ -151,9 +151,15 @@ export type Song = {
   runs: Run[];
   run: string | null;
   analysis: AnalysisSummary | null;
+  transpose: number; // key change last used in the player (semitones)
+  speed: number; // speed last used in the player (1 = 100%)
+  has_lyrics: boolean;
   project?: Project;
   analysis_full?: Analysis | null;
 };
+
+/** A library search hit: in the title, or the lyrics line that matched. */
+export type SearchHit = { slug: string; in_title: boolean; line: string | null };
 
 export type Job = {
   id: number;
@@ -200,6 +206,7 @@ export const api = {
   info: () => call<EngineInfo>("GET", "/api/info"),
   songs: () => call<Song[]>("GET", "/api/songs"),
   song: (slug: string) => call<Song>("GET", `/api/songs/${enc(slug)}`),
+  search: (q: string) => call<SearchHit[]>("GET", `/api/search?q=${encodeURIComponent(q)}`),
   saveProject: (slug: string, changes: Partial<Project>) =>
     call<Project>("PUT", `/api/songs/${enc(slug)}/project`, changes),
   removeSong: (slug: string) => call<{ moved_to: string }>("DELETE", `/api/songs/${enc(slug)}`),
