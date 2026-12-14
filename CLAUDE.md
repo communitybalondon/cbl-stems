@@ -40,12 +40,12 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 ## Code map (M2)
 ```
 src/cbl_stems/
-  cli.py          command line: app, info, models, download, separate, add-model, set-default
+  cli.py          command line: app, info, models, download, separate, analyse, add-model, set-default
   server.py       FastAPI app for the browser UI (/api/...), serves the built UI from web/
   library.py      song folders: import, list, runs, project.json, remove (to data/trash)
   jobs.py         one-at-a-time separation queue in a background thread (progress, ETA, cancel)
   export.py       stem/mix export (same mixing maths as the browser player)
-  analysis.py     analysis.json: beat grid, BPM, time signature, key (runs after each separation)
+  analysis.py     analysis.json: beat grid, BPM, time signature, key, chords (runs after each separation)
   beats.py        Beat This! wrapper: our own log-mel (no torchaudio), chunked inference, grid clean-up (DP + bar Viterbi)
   beat_this/      Beat This! model + post-processing, copied (MIT, commit b95c8ab); stable, so not a submodule
   chords.py       chord detection on the beat grid (chroma templates + bass + Viterbi), v1
@@ -66,7 +66,7 @@ ui/                    browser app source (Vite + React + TS); `npm run build` w
   src/Library.tsx, SeparateDialog.tsx, SongView.tsx, Ruler.tsx (bars + chords), Waveform.tsx, ExportDialog.tsx
 ```
 
-### How M1 fits together
+### How the app fits together
 - The browser talks to the engine with plain JSON over `/api/...`. Job progress comes over Server-Sent Events (`/api/events`), sent whenever the job list changes.
 - Stems are fetched as FLAC and decoded by the browser (`/api/songs/<slug>/runs/<run>/<stem>.flac`); `.wav` is a fallback for browsers that can't decode FLAC.
 - The player undoes the run's `gain_db`. Faders go from -60 dB (= off) to +6 dB; pan uses Web Audio's StereoPannerNode, and `export.apply_pan` copies its maths so exports match what you hear.
@@ -101,7 +101,7 @@ data/library/<song-slug>/
   source.<ext>              original file, untouched
   stems/<model-id>/<stem>.flac   24-bit FLAC; runs from several models can sit side by side
   stems/<model-id>/run.json      model, device, timings, gain_db, residual_db
-  analysis.json             beats, downbeats, BPM summary, key (+ confidence), duration   (M2)
+  analysis.json             beats, downbeats, beat numbers, BPM summary, key (+ confidence), chords   (M2)
   notes/<stem>.json         note events: start, end, pitch, velocity/confidence          (M3)
   notes/<stem>.mid          optional MIDI export                                         (M3)
   project.json              mixer settings, loops/markers, chosen model run, UI state     (M1)
