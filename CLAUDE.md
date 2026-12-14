@@ -150,7 +150,10 @@ Pick the model, then which stems to keep. Shows progress, the estimated time lef
 5. **Export:** selected stems (WAV/FLAC), the current mix (e.g. "everything but guitar"), MIDI per stem, and a time range.
 
 ### Models (built in M5)
-Download, check, delete and add models, choose the default model, and the device for new separations (a small Settings box at the top). The library and models folders stay a start-up setting (`CBL_STEMS_HOME`).
+Download, check, delete and add models, choose the default model, and the device for new separations (a small Settings box at the top). In the packaged app the songs folder can be changed there too (applies after Restart now); from Terminal it's a start-up setting (`CBL_STEMS_HOME`).
+
+### Welcome (packaged app, M6)
+On first start: the songs folder, download a model (BS-RoFormer SW or HTDemucs 6), how it works. The library then has a Quit button.
 
 ## Engine requirements (the critical part)
 - Split long songs into overlapping chunks with crossfades (done: `separate.demix`). The accumulators live on the CPU, so the GPU only holds one batch. Mixed precision (float16) is used on NVIDIA only; Apple GPU and CPU run in float32. On out-of-memory, it retries with batch 1, then halves the chunk (minimum 3 s).
