@@ -1,5 +1,6 @@
-"""Command line for the M0 engine test.
+"""Command line.
 
+    cbl-stems app                       start the browser app (library, player, mixer)
     cbl-stems info                      what this computer can use
     cbl-stems models                    list models and whether they're downloaded
     cbl-stems download [MODEL]          download a model (default model if none given)
@@ -126,6 +127,13 @@ def cmd_add_model(args) -> int:
     return 0
 
 
+def cmd_app(args) -> int:
+    from . import server
+
+    server.run(port=args.port, open_browser=not args.no_browser)
+    return 0
+
+
 def cmd_set_default(args) -> int:
     from . import registry
 
@@ -139,6 +147,11 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="cbl-stems", description="CBL Stems: local stem separation")
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    ap = sub.add_parser("app", help="start the browser app")
+    ap.add_argument("--port", type=int, default=8765, help="port to use (default 8765, or the next free one)")
+    ap.add_argument("--no-browser", action="store_true", help="don't open the browser automatically")
+    ap.set_defaults(fn=cmd_app)
 
     sub.add_parser("info", help="show devices and versions").set_defaults(fn=cmd_info)
     sub.add_parser("models", help="list models").set_defaults(fn=cmd_models)

@@ -1,0 +1,267 @@
+"""The local web server: the browser app talks to the engine through /api/...
+
+Started by `cbl-stems app`. It listens on 127.0.0.1 only, so nothing outside
+this computer can reach it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import os
+import platform
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import webbrowser
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import __version__, export, library
+from .jobs import JobManager
+
+WEB_DIR = Path(__file__).parent / "web"     # the built browser app (committed to git)
+DEFAULT_PORT = 8765
+
+
+class JobRequest(BaseModel):
+    slugs: list[str]
+    model_id: str | None = None
+    device: str = "auto"
+    stems: list[str] | None = None
+
+
+class ExportRequest(BaseModel):
+    run: str
+    kind: str                   # "stems" or "mix"
+    stems: list[str] | None = None
+    mixer: dict | None = None
+    format: str = "wav"
+    start: float = 0.0
+    end: float | None = None
+
+
+class RevealRequest(BaseModel):
+    file: str
+
+
+def _not_found(e: Exception) -> HTTPException:
+    return HTTPException(status_code=404, detail=str(e).strip("'\""))
+
+
+def create_app(jobs: JobManager | None = None) -> FastAPI:
+    app = FastAPI(title="CBL Stems", version=__version__)
+    app.state.jobs = jobs or JobManager()
+    cache: dict = {}
+
+    # --- engine info --------------------------------------------------------
+    @app.get("/api/info")
+    def info():
+        if "devices" not in cache:  # importing PyTorch takes a moment; do it once
+            from . import devices
+
+            names = devices.available()
+            cache["devices"] = [{"id": n, "name": devices.describe(devices.pick(n))} for n in names]
+            import torch
+
+            cache["torch"] = torch.__version__
+        from . import registry
+
+        reg = registry.load()
+        models = [{
+            "id": m.id, "name": m.name, "stems": m.stems, "installed": m.is_installed(),
+            "size_mb": m.size_mb, "license": m.license,
+        } for m in reg.models.values()]
+        return {
+            "version": __version__, "torch": cache["torch"], "platform": platform.platform(),
+            "devices": cache["devices"], "auto_device": cache["devices"][0]["id"],
+            "default_model": reg.default_id, "models": models,
+            "library": str(library.library_dir()),
+        }
+
+    # --- library ------------------------------------------------------------
+    @app.get("/api/songs")
+    def songs():
+        return library.list_songs()
+
+    @app.post("/api/songs")
+    def import_song(file: UploadFile):
+        name = Path(file.filename or "song").name
+        if Path(name).suffix.lower() not in library.IMPORT_EXTENSIONS:
+            raise HTTPException(400, f"{name}: unsupported file type. Use WAV, FLAC, MP3, M4A or a video file.")
+        # Stream the upload to a temp file next to the library, then move it in.
+        fd, tmp = tempfile.mkstemp(dir=library.library_dir(), prefix=".upload-")
+        try:
+            with os.fdopen(fd, "wb") as out:
+                while block := file.file.read(1024 * 1024):
+                    out.write(block)
+            slug = library.import_file(Path(tmp), name, move=True)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+        return library.song_details(slug)
+
+    @app.get("/api/songs/{slug}")
+    def song(slug: str):
+        try:
+            return library.song_details(slug)
+        except KeyError as e:
+            raise _not_found(e)
+
+    @app.put("/api/songs/{slug}/project")
+    def save_project(slug: str, changes: dict):
+        try:
+            return library.update_project(slug, changes)
+        except KeyError as e:
+            raise _not_found(e)
+
+    @app.delete("/api/songs/{slug}")
+    def remove(slug: str):
+        if app.state.jobs.active_for(slug):
+            raise HTTPException(409, "This song is being separated. Cancel the job first.")
+        try:
+            moved = library.remove_song(slug)
+        except KeyError as e:
+            raise _not_found(e)
+        return {"moved_to": str(moved)}
+
+    # --- audio --------------------------------------------------------------
+    @app.get("/api/songs/{slug}/runs/{run}/{stem}.flac")
+    def stem_flac(slug: str, run: str, stem: str):
+        try:
+            return FileResponse(library.stem_file(slug, run, stem), media_type="audio/flac")
+        except KeyError as e:
+            raise _not_found(e)
+
+    @app.get("/api/songs/{slug}/runs/{run}/{stem}.wav")
+    def stem_wav(slug: str, run: str, stem: str):
+        """Fallback for browsers that can't decode FLAC: 32-bit float WAV (bigger, same quality)."""
+        try:
+            path = library.stem_file(slug, run, stem)
+        except KeyError as e:
+            raise _not_found(e)
+        data, sr = sf.read(str(path), dtype="float32", always_2d=True)
+        buf = io.BytesIO()
+        sf.write(buf, data.astype(np.float32), sr, format="WAV", subtype="FLOAT")
+        return Response(buf.getvalue(), media_type="audio/wav")
+
+    # --- separation jobs ----------------------------------------------------
+    @app.get("/api/jobs")
+    def list_jobs():
+        return app.state.jobs.snapshot()
+
+    @app.post("/api/jobs")
+    def add_jobs(req: JobRequest):
+        added = []
+        for slug in req.slugs:
+            if app.state.jobs.active_for(slug):
+                continue  # already queued or running
+            try:
+                added.append(app.state.jobs.submit(slug, req.model_id, req.device, req.stems).id)
+            except KeyError as e:
+                raise _not_found(e)
+        return {"added": added}
+
+    @app.delete("/api/jobs/{job_id}")
+    def cancel_job(job_id: int):
+        return {"cancelled": app.state.jobs.cancel(job_id)}
+
+    @app.get("/api/events")
+    async def events(request: Request):
+        """Server-Sent Events: the job list, sent whenever it changes."""
+        async def stream():
+            last = -1
+            idle = 0.0
+            while not await request.is_disconnected():
+                version = app.state.jobs.version
+                if version != last:
+                    last = version
+                    idle = 0.0
+                    yield f"data: {json.dumps(app.state.jobs.snapshot())}\n\n"
+                elif idle >= 15:
+                    idle = 0.0
+                    yield ": keep-alive\n\n"
+                await asyncio.sleep(0.25)
+                idle += 0.25
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    # --- export -------------------------------------------------------------
+    @app.post("/api/songs/{slug}/export")
+    def do_export(slug: str, req: ExportRequest):
+        try:
+            return export.export(slug, req.run, kind=req.kind, stems=req.stems, mixer=req.mixer,
+                                 fmt=req.format, start=req.start, end=req.end)
+        except KeyError as e:
+            raise _not_found(e)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/songs/{slug}/exports/{filename}")
+    def download(slug: str, filename: str):
+        try:
+            path = export.export_path(slug, filename)
+        except KeyError as e:
+            raise _not_found(e)
+        return FileResponse(path, filename=filename)
+
+    @app.post("/api/songs/{slug}/reveal")
+    def reveal(slug: str, req: RevealRequest):
+        """Show an exported file in Finder / Explorer."""
+        try:
+            path = export.export_path(slug, req.file)
+        except KeyError as e:
+            raise _not_found(e)
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", str(path)])
+        elif sys.platform == "win32":
+            subprocess.Popen(["explorer", f"/select,{path}"])
+        else:
+            subprocess.Popen(["xdg-open", str(path.parent)])
+        return {"ok": True}
+
+    # --- the browser app ----------------------------------------------------
+    if (WEB_DIR / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+    else:
+        @app.get("/", response_class=HTMLResponse)
+        def no_ui():
+            return ("<h1>CBL Stems</h1><p>The browser app hasn't been built. "
+                    "Run <code>npm install && npm run build</code> in the <code>ui</code> folder.</p>")
+
+    return app
+
+
+def free_port(preferred: int) -> int:
+    for port in [preferred, *range(preferred + 1, preferred + 20)]:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                continue
+    raise RuntimeError(f"No free port near {preferred}. Use --port to pick one.")
+
+
+def run(port: int = DEFAULT_PORT, open_browser: bool = True) -> None:
+    import uvicorn
+
+    port = free_port(port)
+    url = f"http://127.0.0.1:{port}"
+    print(f"CBL Stems {__version__} is running at {url}")
+    print("Keep this window open while you use the app. Press Ctrl+C to stop.")
+    if open_browser:
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    uvicorn.run(create_app(), host="127.0.0.1", port=port, log_level="warning",
+                timeout_graceful_shutdown=2)

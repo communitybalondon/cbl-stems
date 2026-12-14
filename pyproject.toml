@@ -1,7 +1,7 @@
 [project]
 name = "cbl-stems"
-version = "0.0.1"
-description = "Local stem separation + practice tool (CBL Stems). Engine and CLI."
+version = "0.1.0"
+description = "Local stem separation + practice tool (CBL Stems). Engine, CLI and browser app."
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
@@ -18,10 +18,14 @@ dependencies = [
   "beartype",
   "librosa",
   "packaging",
+  # the browser app (M1)
+  "fastapi>=0.115",
+  "uvicorn>=0.32",
+  "python-multipart>=0.0.18",   # file uploads (song import)
 ]
 
 [dependency-groups]
-dev = ["pytest"]   # installed by `uv sync` automatically
+dev = ["pytest", "httpx"]   # installed by `uv sync` automatically (httpx: API tests)
 
 [project.scripts]
 cbl-stems = "cbl_stems.cli:main"

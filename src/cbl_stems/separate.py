@@ -11,7 +11,6 @@ from __future__ import annotations
 import contextlib
 import json
 import platform
-import re
 import shutil
 import time
 from dataclasses import asdict, dataclass, field
@@ -23,7 +22,8 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from . import __version__, audio_io, devices, msst_bridge, paths
+from . import __version__, audio_io, devices, library, msst_bridge
+from .library import slugify  # noqa: F401  (kept here for older imports)
 from .registry import ModelEntry
 
 ProgressFn = Callable[[float], None]      # receives 0.0 .. 1.0
@@ -164,13 +164,8 @@ class RunReport:
     finished_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat(timespec="seconds"))
 
 
-def slugify(name: str) -> str:
-    s = re.sub(r"[^\w\- ]+", "", name, flags=re.UNICODE).strip().lower()
-    return re.sub(r"[\s_]+", "-", s) or "song"
-
-
 def default_song_folder(input_file: Path) -> Path:
-    return paths.app_home() / "library" / slugify(input_file.stem)
+    return library.library_dir() / slugify(input_file.stem)
 
 
 def amp_dtype_for(device: torch.device, config) -> torch.dtype | None:
@@ -191,10 +186,12 @@ def separate_file(
     num_overlap: int | None = None,
     start: float = 0.0,
     duration: float | None = None,
+    keep_stems: list[str] | None = None,
     progress: ProgressFn | None = None,
     should_cancel: CancelFn | None = None,
     log: Callable[[str], None] = print,
 ) -> RunReport:
+    """Separate one file. `keep_stems` limits which stem files are written (default: all)."""
     if not model_entry.is_installed():
         raise RuntimeError(f"Model '{model_entry.id}' isn't downloaded yet. Run: cbl-stems download {model_entry.id}")
 
@@ -280,12 +277,16 @@ def separate_file(
     source_copy = song_folder / f"source{input_file.suffix.lower()}"
     if not source_copy.exists():
         shutil.copy2(input_file, source_copy)
+    written = [name for name in stems if not keep_stems or name in keep_stems]
     for name, audio in zip(stems, out):
-        audio_io.write_flac(out_dir / f"{name}.flac", audio * gain, sr)
+        if name in written:
+            audio_io.write_flac(out_dir / f"{name}.flac", audio * gain, sr)
+        else:
+            (out_dir / f"{name}.flac").unlink(missing_ok=True)  # left over from an earlier run
 
     report = RunReport(
         model_id=model_entry.id, model_name=model_entry.name, architecture=model_entry.architecture,
-        stems=stems, device=device.type, device_name=devices.describe(device), input_file=str(input_file),
+        stems=written, device=device.type, device_name=devices.describe(device), input_file=str(input_file),
         audio_seconds=round(audio_seconds, 2), load_seconds=round(load_seconds, 2),
         separate_seconds=round(separate_seconds, 2),
         realtime_factor=round(audio_seconds / max(separate_seconds, 1e-6), 3),
@@ -293,5 +294,5 @@ def separate_file(
         gain_db=round(gain_db, 2), residual_db=round(residual_db, 1), sample_rate=sr,
     )
     (out_dir / "run.json").write_text(json.dumps(asdict(report), indent=2), encoding="utf-8")
-    log(f"Wrote {len(stems)} stems to {out_dir}")
+    log(f"Wrote {len(written)} stems to {out_dir}")
     return report
