@@ -1,6 +1,6 @@
 # NOTES
 
-## Where we are: M6 (packaging) built; waiting for the owner's uv.lock, then the first real builds
+## Where we are: M6 (packaging) done and tested on Mac and Windows (RTX 2080)
 
 The owner asked (during M6) why not a browser-only web app: answered (models must be converted to ONNX/WebGPU one by one, which breaks "add any model"; memory/speed unknowns; beats/chords/Whisper/PDF/time-stretch would all need rewriting). Kept as "Future: in-browser team edition", starting with a timing test of BS-RoFormer SW in Chrome if wanted.
 
@@ -18,7 +18,10 @@ Owner's choices: private repo, he shares the files himself (no in-app updates); 
 - **uv.lock needs the owner's run** (new dependency imageio-ffmpeg; Claude's workspace can't lock: the PyTorch index is blocked). Build after that lock is pushed.
 
 ### M6 Mac test (14 Dec 2026): works
-The 0.6.0 Mac app opened with no warning (the zip came through his folder, not a browser download, so it wasn't quarantined: team members will still see "Open Anyway" once). Model download from the Welcome page worked; separated a song, chords, tempo and key change all fine. Windows test next.
+The 0.6.0 Mac app opened with no warning (the zip came through his folder, not a browser download, so it wasn't quarantined: team members will still see "Open Anyway" once). Model download from the Welcome page worked; separated a song, chords, tempo and key change all fine.
+
+### M6 Windows test (14 Dec 2026): works
+The 0.6.0 installer worked on the RTX 2080 PC and separation ran smoothly on the GPU (CUDA PyTorch). Not tried yet: a Windows PC without NVIDIA (the CPU PyTorch path), and handing the files to a team member. Exact Windows timings not recorded yet (M0 table below).
 
 ### Owner's checklist for M6
 1. Ctrl+C, `uv run cbl-stems app` (adds imageio-ffmpeg to uv.lock); commit + push uv.lock.
