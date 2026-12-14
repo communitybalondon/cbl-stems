@@ -1,0 +1,55 @@
+# Models CBL Stems knows how to download.
+#
+# Your own models (added with `cbl-stems add-model`) are saved in your models
+# folder (registry.local.yaml), not here, so updating the app never loses them.
+#
+# Fields
+#   architecture  model family the separation code supports: bs_roformer,
+#                 mel_band_roformer, scnet, mdx23c, ... (see vendor/msst)
+#   checkpoint / config
+#     file        file name inside your models folder
+#     urls        tried in order (keep a mirror: hosting accounts disappear)
+#     sha256      if blank, the hash is recorded on first download and checked
+#                 after that (models folder: checksums.json)
+#   trusted_pickle  only for official files that can't be loaded in safe mode.
+#                   Leave false for anything downloaded from random places.
+
+default: bs-roformer-sw
+
+models:
+  - id: bs-roformer-sw
+    name: "BS-RoFormer SW (6 stems)"
+    architecture: bs_roformer
+    stems: [bass, drums, other, vocals, guitar, piano]
+    checkpoint:
+      file: BS-Rofo-SW-Fixed.ckpt
+      urls:
+        - https://huggingface.co/enerjazzer/BS-ROFO-SW-Fixed/resolve/main/BS-Rofo-SW-Fixed.ckpt
+        - https://huggingface.co/ChanTrail/BS-RoFormer/resolve/main/BS-Rofo-SW-Fixed.ckpt
+      sha256: ""
+    config:
+      file: BS-Rofo-SW-Fixed.yaml
+      urls:
+        - https://huggingface.co/enerjazzer/BS-ROFO-SW-Fixed/resolve/main/BS-Rofo-SW-Fixed.yaml
+      sha256: ""
+    size_mb: 700
+    license: "Non-commercial (mirrors list CC-BY-NC-SA-4.0; upstream says unknown)"
+    notes: "Best open 6-stem model in Dec 2026. Original author jarredou; first HF account was deleted in 2026."
+
+  - id: bs-roformer-4stem-zfturbo
+    name: "BS-RoFormer 4 stems (ZFTurbo, MUSDB)"
+    architecture: bs_roformer
+    stems: [bass, drums, other, vocals]
+    checkpoint:
+      file: model_bs_roformer_ep_17_sdr_9.6568.ckpt
+      urls:
+        - https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.12/model_bs_roformer_ep_17_sdr_9.6568.ckpt
+      sha256: 3e9daecd70aaed5b5a0d1f861cc4d77eaa45afb3fc6301b1cf32c1be0f5868fb
+    config:
+      file: config_bs_roformer_384_8_2_485100.yaml
+      urls:
+        - https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.12/config_bs_roformer_384_8_2_485100.yaml
+      sha256: d8afb980318d0c08b9c2e24a7adc00d4f3150320c127a7e4de861800d1321939
+    size_mb: 530
+    license: "MIT (weights); trained on MUSDB18-HQ (research dataset)"
+    notes: "Older, 4 stems only. Hosted on GitHub, so it's a reliable backup and the test model."

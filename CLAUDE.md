@@ -1,0 +1,133 @@
+# CBL Stems (working name): local stem separation + practice tool
+
+## What this is
+A RipX-style tool that runs on your own computer. You load a song and it is separated into stems (vocals, bass, drums, guitar, piano, other). After that you can:
+- mix the stems (volume / mute / solo / pan),
+- see the **BPM, beat grid and key**,
+- see the **notes each stem plays on a scrolling piano roll**, to learn parts,
+- slow down and loop sections for practice,
+- export the stems and mixes.
+
+The owner is a live sound engineer, not a full-time developer. He uses it to learn parts and to prepare songs and chords for the worship team. Keep the code simple and readable, avoid clever abstractions, and explain decisions briefly in plain language. **Separation and analysis run 100% locally. No cloud processing.**
+
+Use is **non-commercial church use only**. It is just for the owner at first, and later maybe a few worship-team members.
+
+## Decisions already made (don't revisit without asking)
+- **Architecture:** a local **Python engine** (separation, analysis, file handling) plus a **browser UI** served by that engine at `http://127.0.0.1:<port>`. One command starts it and opens the browser.
+- **Platforms:** macOS first (owner has an M4 Pro, 24 GB). Windows second (desktop with an NVIDIA RTX 2080, 8 GB VRAM). **CPU fallback is required**: slow is acceptable, failing is not.
+- **Compute device order:** CUDA → Apple MPS → CPU. Detect automatically, allow manual override in settings, and show which device is in use.
+- **Default model:** BS-RoFormer SW, 6 stems (bass, drums, other, vocals, guitar, piano).
+- **Models are swappable and updatable** through a registry file (see below). Adding a new checkpoint for a supported architecture must need **no code changes**.
+- **Piano roll is for viewing / learning only.** No editing notes in the audio (RipX's "audio editing") — out of scope. MIDI export of the detected notes is a nice-to-have.
+- **Tempo:** detect a **beat grid with downbeats** (handles drifting/live tempo). BPM is shown as a summary, and loops/selection snap to beats/bars.
+- **Practice features are in v1:** variable playback speed without pitch change, A–B loop, mute/solo.
+- **Not in scope:** any link to the song database / Supabase.
+- **Code lives on the owner's GitHub** (`reyffer/cbl-stems`).
+
+## Stack
+- **Engine:** Python 3.11–3.13, managed with `uv`. In M1: FastAPI for HTTP, plus Server-Sent Events or WebSocket for job progress. PyTorch for the models.
+- **Separation code (decided in M0):** ZFTurbo's *Music-Source-Separation-Training* (MSST) is pinned as a git submodule in `vendor/msst`. We use it **only to build the model from its .yaml**. Loading weights and the chunked inference are our own code (`separate.py`), so we have progress, cancel and out-of-memory retry. Why not `audio-separator`: new community checkpoints are released as MSST `.ckpt` + `.yaml` first, and MSST gets new architectures first. Updating it is `git -C vendor/msst pull`.
+- **Beat/downbeat:** Beat This! (CPJKU, MIT).
+- **Key:** start with a chroma + key-profile method (librosa). Check against Essentia's key extractor (AGPL, acceptable for private use) and keep whichever is more accurate on the test songs.
+- **Note transcription:**
+  - Piano stem: a dedicated piano transcription model (e.g. ByteDance high-resolution piano transcription).
+  - Guitar / other: Spotify Basic Pitch (polyphonic, instrument-agnostic).
+  - Bass and vocals: a monophonic pitch tracker (e.g. torchcrepe / RMVPE) converted to notes, because these are usually one note at a time and monophonic tracking is more accurate.
+  - Run transcription on the *separated* stem, not the full mix.
+- **UI:** Vite + React + TypeScript (same as CBL Loops). HTML Canvas for waveforms and the piano roll. Web Audio API for playback.
+- **Time-stretch for practice speed:** Signalsmith Stretch (MIT, runs in the browser/AudioWorklet). The same library can do pitch-shift later for key change.
+
+## Code map (M0)
+```
+src/cbl_stems/
+  cli.py          command line: info, models, download, separate, add-model, set-default
+  separate.py     chunked inference (demix) + a full file-in/stems-out job + run.json report
+  msst_bridge.py  builds a model from vendor/msst; safe weight loading
+  registry.py     reads models/registry.yaml + the user's registry.local.yaml
+  downloads.py    downloads with mirrors, resume and sha256 checks
+  audio_io.py     reads any audio (soundfile, ffmpeg fallback), writes 24-bit FLAC
+  devices.py      cuda -> mps -> cpu
+  paths.py        ~/CBLStems (override with CBL_STEMS_HOME)
+models/registry.yaml   built-in model list
+vendor/msst            submodule, pinned
+tests/                 pytest (no model weights needed)
+```
+
+## Model registry
+`models/registry.yaml` (built in) plus `~/CBLStems/models/registry.local.yaml` (your own models; same id overrides):
+```yaml
+default: bs-roformer-sw
+models:
+  - id: bs-roformer-sw
+    name: "BS-RoFormer SW (6 stems)"
+    architecture: bs_roformer          # an MSST model_type
+    stems: [bass, drums, other, vocals, guitar, piano]   # display only; the real list comes from the .yaml
+    checkpoint: { file: BS-Rofo-SW-Fixed.ckpt, urls: [primary, mirror], sha256: "" }
+    config:     { file: BS-Rofo-SW-Fixed.yaml, urls: [...], sha256: "" }
+    license: "..."
+    trusted_pickle: false              # true only for official files that can't load in safe mode
+```
+- Model files live in `~/CBLStems/models/<id>/` (not in git).
+- **If sha256 is blank,** the hash is recorded on first download (`checksums.json`) and checked every time after that.
+- **Weights load in PyTorch's safe mode** (`weights_only=True`), so a checkpoint can't run hidden code. `trusted_pickle` is the explicit opt-out.
+- **Model manager screen (M4):** list the models, download (with sha256 check), add a local model (pick `.ckpt` + `.yaml`, choose architecture), set the default, and delete.
+- Each separation job writes `run.json` (model, device, versions, timings, residual check), so results can be compared later.
+- **Keep a local backup copy of every checkpoint you use.** The original upload of BS-RoFormer SW has already moved once when the author's account was deleted.
+
+## Song project format (one folder per song)
+```
+~/CBLStems/library/<song-slug>/
+  source.<ext>              original file, untouched
+  stems/<model-id>/<stem>.flac   24-bit FLAC; runs from several models can sit side by side
+  stems/<model-id>/run.json      model, device, timings, gain_db, residual_db
+  analysis.json             beats, downbeats, BPM summary, key (+ confidence), duration   (M2)
+  notes/<stem>.json         note events: start, end, pitch, velocity/confidence          (M3)
+  notes/<stem>.mid          optional MIDI export                                         (M3)
+  project.json              mixer settings, loops/markers, chosen model run, UI state     (M1)
+```
+`gain_db` in run.json: if any stem would clip in a 24-bit file, all stems are turned down by the same amount and the player turns them back up, so the stems still add up to the mix.
+
+## Screens
+
+### Library
+Lists the songs, with drag-and-drop or a file picker to import (WAV, FLAC, MP3, M4A, and the audio track of video files via ffmpeg). Each song shows its status: queued, separating %, analysing, ready.
+
+### Separate (job dialog)
+Pick the model, then which stems to keep. Shows progress, the estimated time left, and which device is being used. The job can be cancelled. **Analysis runs automatically after separation.**
+
+### Song view (main screen)
+1. **Transport:** play/stop, position, playback speed (50–100%, maybe up to 120%), A–B loop that snaps to the beat or bar, and a metronome click on the beat grid (optional).
+2. **Info strip:** BPM (summary, plus a note if the tempo drifts), key (with an "alternative" e.g. relative minor when confidence is low), time signature guess.
+3. **Stem lanes:** one per stem, each with a waveform, volume, pan, mute, solo, and a colour.
+4. **Piano roll panel:** pick one stem (or overlay two, e.g. bass + piano). Notes scroll with the playhead. It has a keyboard down the left side and bar/beat lines from the beat grid. You can zoom both horizontally and vertically, and highlight the notes in the detected key's scale. Clicking a note shows its name (e.g. "F#3").
+5. **Export:** selected stems (WAV/FLAC), the current mix (e.g. "everything but guitar"), MIDI per stem, and a time range.
+
+### Settings
+Choose the compute device, the library folder, the models folder, and the default model.
+
+## Engine requirements (the critical part)
+- Split long songs into overlapping chunks with crossfades (done: `separate.demix`). The accumulators live on the CPU, so the GPU only holds one batch. Mixed precision (float16) is used on NVIDIA only; Apple GPU and CPU run in float32. On out-of-memory, it retries with batch 1, then halves the chunk (minimum 3 s).
+- One job at a time, in a background worker, so the UI never freezes. Progress is reported in % (`progress` callback; `should_cancel` to stop).
+- Stems must add back up to roughly the original: `residual_db` in run.json measures this. If the "other" stem is not provided by a model, it can be computed as mix minus the sum of the stems (optional per model, not built yet).
+- **Memory in the browser:** 6 stereo stems of a 5-minute song decoded as float32 take roughly 600 MB. That's fine on the M4 Pro, but measure it in M1. If it's a problem, stream decoded chunks through an AudioWorklet instead of holding full AudioBuffers.
+
+## Milestones (finish and test each before moving on)
+- **M0, engine spike (CLI only):** separate one song with BS-RoFormer SW on the Mac (MPS) and on CPU, and write FLAC stems. Record the timings in NOTES.md. Then repeat on Windows with CUDA. *Acceptance:* the stems sound right, and the CPU path completes.
+- **M1, player:** library, import, separation job with progress, song view with stem lanes, mixer, transport, and stem/mix export.
+- **M2, analysis + practice:** beat grid/downbeats, BPM, key, bar/beat ruler, snap-to-beat A–B loop, and speed change without pitch change.
+- **M3, piano roll:** per-stem transcription, the scrolling piano roll synced to playback, scale highlighting, and MIDI export.
+- **M4, model manager:** registry UI, download/verify/add/delete, per-job model choice, keeping runs from several models for A/B comparison, and HTDemucs support (needs the `demucs` package).
+- **M5, packaging for the team:** a one-click Mac app and Windows installer (the engine runs in the background and the UI opens in the browser), plus first-run model download.
+
+### Future (not planned yet)
+- **Render key/BPM changes** into exported stems (pitch-shift and time-stretch, offline and high quality).
+- **Chord detection** with a chord chart under the beat grid (useful for preparing team chord sheets).
+- **Chained models:** split drums into kick/snare/toms/cymbals, and vocals into lead and backing.
+- **In-browser "team edition":** a page hosted on the church site that runs ONNX-converted models with WebGPU, so there is nothing to install. The trade-off is that each new model needs converting before it works.
+
+## Working agreements
+- Plan before coding each milestone and confirm the plan with the owner.
+- Keep a short `NOTES.md` of what's done and what's next, so a new session can pick up.
+- Commit to git after each working step with clear messages.
+- Never commit model checkpoints or audio files (`.gitignore` covers them).
+- Run `uv run pytest` before committing.

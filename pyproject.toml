@@ -1,0 +1,50 @@
+[project]
+name = "cbl-stems"
+version = "0.0.1"
+description = "Local stem separation + practice tool (CBL Stems). Engine and CLI."
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+  "torch>=2.6",
+  "numpy>=2.0",
+  "soundfile>=0.12",
+  "soxr>=0.4",
+  "pyyaml>=6",
+  # needed by the vendored separation code (vendor/msst)
+  "ml-collections",
+  "omegaconf",
+  "einops",
+  "rotary-embedding-torch",
+  "beartype",
+  "librosa",
+  "packaging",
+]
+
+[dependency-groups]
+dev = ["pytest"]   # installed by `uv sync` automatically
+
+[project.scripts]
+cbl-stems = "cbl_stems.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cbl_stems"]
+
+# --- PyTorch per platform -------------------------------------------------
+# macOS: the normal PyPI build already includes Apple GPU (MPS) support.
+# Windows: PyPI only has a CPU build, so take the CUDA build from PyTorch's own
+#          index. It still runs on CPU when there is no NVIDIA GPU.
+# cu126 supports the RTX 2080 (Turing). If uv can't find a wheel, try cu128.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu126", marker = "sys_platform == 'win32'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+
+# Never commit models or audio
+*.ckpt
+*.th
+*.pt
+*.pth
+*.onnx
+*.safetensors
+*.wav
+*.flac
+*.mp3
+*.m4a
+*.aiff
+models/*.local.yaml
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

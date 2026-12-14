@@ -1,0 +1,3 @@
+[submodule "vendor/msst"]
+	path = vendor/msst
+	url = https://github.com/ZFTurbo/Music-Source-Separation-Training.git
