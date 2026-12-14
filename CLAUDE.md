@@ -171,7 +171,7 @@ On first start: the songs folder, download a model (BS-RoFormer SW or HTDemucs 6
 - **M6, packaging for the team:** a one-click Mac app and Windows installer (the engine runs in the background and the UI opens in the browser), plus first-run model download. *(Built 14 Dec 2026: a small app that installs Python + packages with the bundled uv on first start; see NOTES.md.)*
 
 ### Future (not planned yet)
-- **Better chords:** a trained chord model, since v1 isn't good enough (owner, after M3: "still not happy with the chords, come back to it later"). The notes from M4 (bass line, piano) could also feed the chord finder.
+- **Better chords:** a trained chord model, since v1 isn't good enough (owner, after M3: "still not happy with the chords, come back to it later"). The notes from M4 (bass line, piano) could also feed the chord finder. Test case: *Life is a Highway* riff (Dm C Bb shown as Bb throughout); see NOTES.md. Guitar notes on the piano roll are also too scattered.
 - **Chained models:** split drums into kick/snare/toms/cymbals, and vocals into lead and backing.
 - **In-browser "team edition"** (the owner asked about this during M6; first step would be timing BS-RoFormer SW converted to ONNX in Chrome on his Mac): a page hosted on the church site that runs ONNX-converted models with WebGPU, so there is nothing to install. The trade-off is that each new model needs converting before it works.
 

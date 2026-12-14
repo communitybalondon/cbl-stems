@@ -20,6 +20,11 @@ Owner's choices: private repo, he shares the files himself (no in-app updates); 
 ### M6 Mac test (14 Dec 2026): works
 The 0.6.0 Mac app opened with no warning (the zip came through his folder, not a browser download, so it wasn't quarantined: team members will still see "Open Anyway" once). Model download from the Welcome page worked; separated a song, chords, tempo and key change all fine.
 
+### Chords and guitar notes: test cases for "better chords" (owner, 14 Dec 2026)
+- **Life is a Highway:** the main guitar riff is Dm C Bb, but the chord strip showed Bb for the whole section. Likely causes to check: chords changing faster than the beat-level smoothing allows (Viterbi change cost), the bass sitting on one note under the riff, and short guitar stabs. Good test song: compare against the known riff.
+- Guitar notes on the piano roll are "very messy, scattered" (Basic Pitch on a distorted/strummed guitar stem). Bass and vocals are good.
+- Owner: "fine for now, we can improve it later".
+
 ### M6 Windows test (14 Dec 2026): works
 The 0.6.0 installer worked on the RTX 2080 PC and separation ran smoothly on the GPU (CUDA PyTorch). Not tried yet: a Windows PC without NVIDIA (the CPU PyTorch path), and handing the files to a team member. Exact Windows timings not recorded yet (M0 table below).
 
