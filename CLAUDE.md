@@ -37,10 +37,15 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 - **UI:** Vite + React + TypeScript (same as CBL Loops). HTML Canvas for waveforms and the piano roll. Web Audio API for playback.
 - **Time-stretch for practice speed:** Signalsmith Stretch (MIT, runs in the browser/AudioWorklet). The same library can do pitch-shift later for key change.
 
-## Code map (M0)
+## Code map (M1)
 ```
 src/cbl_stems/
-  cli.py          command line: info, models, download, separate, add-model, set-default
+  cli.py          command line: app, info, models, download, separate, add-model, set-default
+  server.py       FastAPI app for the browser UI (/api/...), serves the built UI from web/
+  library.py      song folders: import, list, runs, project.json, remove (to data/trash)
+  jobs.py         one-at-a-time separation queue in a background thread (progress, ETA, cancel)
+  export.py       stem/mix export (same mixing maths as the browser player)
+  web/            the BUILT browser app (committed, so users don't need Node)
   separate.py     chunked inference (demix) + a full file-in/stems-out job + run.json report
   msst_bridge.py  builds a model from vendor/msst; safe weight loading
   registry.py     reads models/registry.yaml + the user's registry.local.yaml
@@ -51,7 +56,16 @@ src/cbl_stems/
 models/registry.yaml   built-in model list
 vendor/msst            submodule, pinned
 tests/                 pytest (no model weights needed)
+ui/                    browser app source (Vite + React + TS); `npm run build` writes src/cbl_stems/web
+  src/player.ts        Web Audio playback: one source -> gain -> panner per stem, all started together
+  src/Library.tsx, SeparateDialog.tsx, SongView.tsx, Waveform.tsx, ExportDialog.tsx
 ```
+
+### How M1 fits together
+- The browser talks to the engine with plain JSON over `/api/...`. Job progress comes over Server-Sent Events (`/api/events`), sent whenever the job list changes.
+- Stems are fetched as FLAC and decoded by the browser (`/api/songs/<slug>/runs/<run>/<stem>.flac`); `.wav` is a fallback for browsers that can't decode FLAC.
+- The player undoes the run's `gain_db`. Faders go from -60 dB (= off) to +6 dB; pan uses Web Audio's StereoPannerNode, and `export.apply_pan` copies its maths so exports match what you hear.
+- **After changing anything in `ui/`, run `npm run build` and commit `src/cbl_stems/web`** (the owner only does `git pull` + `uv run cbl-stems app`).
 
 ## Model registry
 `models/registry.yaml` (built in) plus `data/models/registry.local.yaml` (your own models; same id overrides):
@@ -113,7 +127,7 @@ Choose the compute device, the library folder, the models folder, and the defaul
 
 ## Milestones (finish and test each before moving on)
 - **M0, engine spike (CLI only):** separate one song with BS-RoFormer SW on the Mac (MPS) and on CPU, and write FLAC stems. Record the timings in NOTES.md. Then repeat on Windows with CUDA. *Acceptance:* the stems sound right, and the CPU path completes.
-- **M1, player:** library, import, separation job with progress, song view with stem lanes, mixer, transport, and stem/mix export.
+- **M1, player:** library, import, separation job with progress, song view with stem lanes, mixer, transport, and stem/mix export. *(Built 14 Dec 2026; see NOTES.md for the Mac checklist.)*
 - **M2, analysis + practice:** beat grid/downbeats, BPM, key, bar/beat ruler, snap-to-beat A–B loop, and speed change without pitch change.
 - **M3, piano roll:** per-stem transcription, the scrolling piano roll synced to playback, scale highlighting, and MIDI export.
 - **M4, model manager:** registry UI, download/verify/add/delete, per-job model choice, keeping runs from several models for A/B comparison, and HTDemucs support (needs the `demucs` package).

@@ -1,0 +1,173 @@
+// Talking to the local engine (src/cbl_stems/server.py).
+
+export type ModelInfo = {
+  id: string;
+  name: string;
+  stems: string[];
+  installed: boolean;
+  size_mb: number | null;
+  license: string;
+};
+
+export type EngineInfo = {
+  version: string;
+  torch: string;
+  platform: string;
+  devices: { id: string; name: string }[];
+  auto_device: string;
+  default_model: string | null;
+  models: ModelInfo[];
+  library: string;
+};
+
+export type Run = {
+  name: string;
+  model_id: string;
+  model_name: string;
+  excerpt: boolean;
+  stems: string[];
+  sample_rate: number;
+  gain_db: number;
+  audio_seconds: number | null;
+  device_name: string;
+  separate_seconds: number | null;
+  residual_db: number | null;
+  finished_at: string;
+};
+
+export type StemSettings = { volume_db: number; pan: number; mute: boolean; solo: boolean };
+export type Mixer = { master_db: number; stems: Record<string, StemSettings> };
+
+export type Project = {
+  title?: string;
+  run?: string;
+  mixer?: Mixer;
+  source?: { file: string; original_name: string; duration: number | null; imported_at: string };
+};
+
+export type Song = {
+  slug: string;
+  title: string;
+  source_file: string | null;
+  duration: number | null;
+  runs: Run[];
+  run: string | null;
+  project?: Project;
+};
+
+export type Job = {
+  id: number;
+  slug: string;
+  title: string;
+  model_id: string | null;
+  device: string;
+  stems: string[] | null;
+  state: "queued" | "running" | "done" | "failed" | "cancelled";
+  progress: number;
+  message: string;
+  device_name: string;
+  error: string;
+  run: string;
+  eta_seconds: number | null;
+  elapsed_seconds: number | null;
+  finished_at: number | null;
+};
+
+export type ExportResult = { folder: string; files: string[]; download: string; gain_db: number; note: string };
+
+async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      detail = (await res.json()).detail ?? detail;
+    } catch {
+      /* not JSON */
+    }
+    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+  }
+  return res.json() as Promise<T>;
+}
+
+const enc = encodeURIComponent;
+
+export const api = {
+  info: () => call<EngineInfo>("GET", "/api/info"),
+  songs: () => call<Song[]>("GET", "/api/songs"),
+  song: (slug: string) => call<Song>("GET", `/api/songs/${enc(slug)}`),
+  saveProject: (slug: string, changes: Partial<Project>) =>
+    call<Project>("PUT", `/api/songs/${enc(slug)}/project`, changes),
+  removeSong: (slug: string) => call<{ moved_to: string }>("DELETE", `/api/songs/${enc(slug)}`),
+  separate: (slugs: string[], model_id: string, device: string, stems: string[] | null) =>
+    call<{ added: number[] }>("POST", "/api/jobs", { slugs, model_id, device, stems }),
+  cancelJob: (id: number) => call<{ cancelled: boolean }>("DELETE", `/api/jobs/${id}`),
+  export: (slug: string, body: object) => call<ExportResult>("POST", `/api/songs/${enc(slug)}/export`, body),
+  reveal: (slug: string, file: string) => call<{ ok: boolean }>("POST", `/api/songs/${enc(slug)}/reveal`, { file }),
+  stemUrl: (slug: string, run: string, stem: string, ext: "flac" | "wav" = "flac") =>
+    `/api/songs/${enc(slug)}/runs/${enc(run)}/${enc(stem)}.${ext}`,
+  exportUrl: (slug: string, file: string) => `/api/songs/${enc(slug)}/exports/${enc(file)}`,
+
+  // Upload one file, reporting progress (fetch can't report upload progress, XHR can).
+  importFile(file: File, onProgress: (frac: number) => void): Promise<Song> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/songs");
+      xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve(JSON.parse(xhr.responseText));
+        else {
+          let msg = xhr.statusText;
+          try {
+            msg = JSON.parse(xhr.responseText).detail ?? msg;
+          } catch {
+            /* not JSON */
+          }
+          reject(new Error(msg));
+        }
+      };
+      xhr.onerror = () => reject(new Error("Couldn't reach the engine. Is `cbl-stems app` still running?"));
+      const form = new FormData();
+      form.append("file", file);
+      xhr.send(form);
+    });
+  },
+};
+
+// --- small helpers used across screens -----------------------------------
+export function formatTime(seconds: number | null | undefined, tenths = false): string {
+  if (seconds == null || !isFinite(seconds)) return "–";
+  const s = Math.max(0, seconds);
+  const m = Math.floor(s / 60);
+  const rest = s - m * 60;
+  const sec = tenths ? rest.toFixed(1).padStart(4, "0") : String(Math.floor(rest)).padStart(2, "0");
+  return `${m}:${sec}`;
+}
+
+export function formatDuration(seconds: number | null | undefined): string {
+  if (seconds == null) return "";
+  if (seconds < 60) return `${Math.round(seconds)} s`;
+  const m = Math.floor(seconds / 60);
+  const s = Math.round(seconds - m * 60);
+  return `${m} min ${String(s).padStart(2, "0")} s`;
+}
+
+export const STEM_COLOURS: Record<string, string> = {
+  vocals: "#f472b6",
+  guitar: "#34d399",
+  piano: "#a78bfa",
+  bass: "#60a5fa",
+  drums: "#fb923c",
+  other: "#94a3b8",
+};
+
+export function stemColour(stem: string): string {
+  return STEM_COLOURS[stem] ?? "#facc15";
+}
+
+export function defaultStemSettings(): StemSettings {
+  return { volume_db: 0, pan: 0, mute: false, solo: false };
+}

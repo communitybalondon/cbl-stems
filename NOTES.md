@@ -1,6 +1,36 @@
 # NOTES
 
-## Where we are: M0 (engine spike), code done, waiting on real-hardware runs
+## Where we are: M1 (player) built, waiting on the owner's Mac test
+
+### M1 done (14 Dec 2026)
+- `uv run cbl-stems app` starts the engine (FastAPI on 127.0.0.1:8765, or the next free port) and opens the browser.
+- **Library:** drag-and-drop / file-picker import (audio, or video via ffmpeg), song status (not separated, queued, separating %, ready), remove (moves the song folder to `data/trash/`, nothing is deleted).
+- **Separate dialog:** model (installed ones), device (auto / each found device), stems to keep. One job at a time in a background thread; progress, time left, device and cancel are pushed to the browser with Server-Sent Events. Jobs live in memory: closing the app stops a running job.
+- **Song view:** one lane per stem (waveform, volume, pan, mute, solo), master volume, play/pause, back to start, click-to-seek, time ruler, keyboard shortcuts. A run selector when a song has several separations (excerpt runs are listed after full ones). Mixer settings save to `project.json` automatically.
+- **Playback:** Web Audio, all stems started on the same audio-clock time. The `gain_db` from run.json is undone in the player so the stems add up to the original level. The AudioContext runs at the stems' sample rate, so nothing is resampled. FLAC is decoded by the browser; if it can't, the engine serves 32-bit float WAV instead.
+- **Export:** the current mix (same maths as the player: dB faders, Web Audio's pan law, mute/solo) or chosen stems, 24-bit WAV/FLAC, whole song or a from-to range. Rendered by the engine from the FLAC stems, written to `<song>/exports/`, several files are also zipped for the browser download. If a file would clip it is turned down (the dialog says by how much). "Show in Finder/Explorer" button.
+- Separation now takes `keep_stems` (unticked stems aren't written).
+- Tests: `uv run pytest` (library, export maths, the web API with a fake separation; no model needed). 26 pass.
+
+### Tested in Claude's cloud workspace (Linux, 2 CPU cores, headless Chrome)
+- The Mac's 60 s "Falai Pelas Montanhas" stems: load, waveforms, play, mute/solo, mix export all work. **Browser memory: 127 MB for 6 stems × 60 s**, so a 5-minute song is about 600 MB, as predicted.
+- Import of an 8 s clip through the page, separation with the 4-stem model on CPU (2 min), then opening it: works.
+- Cancelling a running job works, but only takes effect after the current batch of chunks (slow on that machine, a second or two on the Mac).
+
+### Owner's checklist for M1 (on the Mac)
+1. `git pull`, then `uv run cbl-stems app` (the first start installs FastAPI etc. and updates `uv.lock`; commit that file).
+2. The existing test song only has the 60 s CPU excerpt (it was written before the excerpt fix). In the library, click **Separate again…** to do the whole song on the Apple GPU from the app.
+3. Play it with all 6 stems: does playback stay in sync, and does seeking/muting click or glitch?
+4. Note the "Audio in browser memory" figure for a full song and how the Mac copes (Activity Monitor, the browser's memory). If it's a problem, M2 switches to streaming through an AudioWorklet.
+5. Try Safari and Chrome (Safari is the one most likely to refuse FLAC; the WAV fallback should kick in, slower to load).
+6. Export a mix "without guitar" and one stem; check they sound right in Reaper.
+
+### Next: M2 (analysis + practice)
+Beat grid/downbeats (Beat This!), BPM, key, bar/beat ruler, snap-to-beat A–B loop, speed change without pitch change (Signalsmith Stretch in an AudioWorklet). Plan it and confirm with the owner first.
+
+---
+
+## M0 (engine spike)
 
 ### Done
 - Command line: `info`, `models`, `download`, `separate`, `add-model`, `set-default`.
@@ -49,4 +79,3 @@ Then listen to the stems and fill in the table below. Use a real worship song wi
 ### Known gaps (planned)
 - HTDemucs (a fast, lower-quality model) needs the `demucs` package, which pins old PyTorch versions. Moved to M4.
 - "other = mix minus the rest" for models without an "other" stem: not built yet.
-- No `uv.lock` committed yet: the first `uv sync` on your Mac creates it. Commit that file.

@@ -1,0 +1,153 @@
+import { useState, type CSSProperties } from "react";
+import { api, formatTime, stemColour, type ExportResult, type Mixer, type Run } from "./api";
+
+type Props = { slug: string; run: Run; mixer: Mixer; duration: number; onClose: () => void };
+
+// Export the current mix, or stem files, as 24-bit WAV/FLAC (rendered by the engine at full quality).
+export default function ExportDialog({ slug, run, mixer, duration, onClose }: Props) {
+  const [kind, setKind] = useState<"mix" | "stems">("mix");
+  const [format, setFormat] = useState<"wav" | "flac">("wav");
+  const [stems, setStems] = useState<Set<string>>(new Set(run.stems));
+  const [whole, setWhole] = useState(true);
+  const [from, setFrom] = useState("0:00");
+  const [to, setTo] = useState(formatTime(duration));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<ExportResult | null>(null);
+
+  const start = parseTime(from);
+  const end = parseTime(to);
+  const rangeOk = whole || (start != null && end != null && end > start);
+
+  async function go() {
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api.export(slug, {
+        run: run.name,
+        kind,
+        stems: kind === "stems" ? run.stems.filter((s) => stems.has(s)) : null,
+        mixer,
+        format,
+        start: whole ? 0 : start,
+        end: whole ? null : end,
+      });
+      setResult(res);
+    } catch (e) {
+      setError(String((e as Error).message));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const toggle = (s: string) =>
+    setStems((prev) => {
+      const next = new Set(prev);
+      if (next.has(s)) next.delete(s);
+      else next.add(s);
+      return next;
+    });
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal" role="dialog" aria-label="Export">
+        <h2>Export</h2>
+        {!result ? (
+          <>
+            <div className="field">
+              <span>What</span>
+              <div className="radios">
+                <label>
+                  <input type="radio" checked={kind === "mix"} onChange={() => setKind("mix")} /> The mix, as set in the
+                  mixer (one stereo file)
+                </label>
+                <label>
+                  <input type="radio" checked={kind === "stems"} onChange={() => setKind("stems")} /> Stem files (one per
+                  stem, mixer ignored)
+                </label>
+              </div>
+            </div>
+            {kind === "stems" && (
+              <div className="field">
+                <span>Stems</span>
+                <div className="stem-checks">
+                  {run.stems.map((s) => (
+                    <label key={s} className="check" style={{ "--c": stemColour(s) } as CSSProperties}>
+                      <input type="checkbox" checked={stems.has(s)} onChange={() => toggle(s)} />
+                      {s}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+            <label className="field">
+              <span>Format</span>
+              <select value={format} onChange={(e) => setFormat(e.target.value as "wav" | "flac")}>
+                <option value="wav">WAV, 24-bit</option>
+                <option value="flac">FLAC, 24-bit (smaller)</option>
+              </select>
+            </label>
+            <div className="field">
+              <span>Range</span>
+              <div className="radios">
+                <label>
+                  <input type="radio" checked={whole} onChange={() => setWhole(true)} /> Whole song
+                </label>
+                <label className="inline">
+                  <input type="radio" checked={!whole} onChange={() => setWhole(false)} /> From
+                  <input className="time" value={from} onFocus={() => setWhole(false)} onChange={(e) => setFrom(e.target.value)} />
+                  to
+                  <input className="time" value={to} onFocus={() => setWhole(false)} onChange={(e) => setTo(e.target.value)} />
+                  <span className="muted small-text">(m:ss)</span>
+                </label>
+              </div>
+            </div>
+            {!rangeOk && <p className="error-text">The range should look like 1:05 to 2:30.</p>}
+            {error && <p className="error-text">{error}</p>}
+            <div className="buttons">
+              <button onClick={onClose}>Close</button>
+              <button
+                className="primary"
+                disabled={busy || !rangeOk || (kind === "stems" && stems.size === 0)}
+                onClick={go}
+              >
+                {busy ? "Exporting…" : "Export"}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p>
+              Saved {result.files.length === 1 ? "1 file" : `${result.files.length} files`} in the song's{" "}
+              <code>exports</code> folder:
+            </p>
+            <ul className="files">
+              {result.files.map((f) => (
+                <li key={f}>{f}</li>
+              ))}
+            </ul>
+            {result.note && <p className="hint">{result.note}</p>}
+            <div className="buttons">
+              <button onClick={() => setResult(null)}>Export something else</button>
+              <button onClick={() => api.reveal(slug, result.files[0])}>
+                {navigator.userAgent.includes("Windows") ? "Show in Explorer" : "Show in Finder"}
+              </button>
+              <a className="button primary" href={api.exportUrl(slug, result.download)} download={result.download}>
+                Download {result.download.endsWith(".zip") ? "zip" : ""}
+              </a>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** "1:05", "65", "1:05.5" -> seconds. */
+function parseTime(text: string): number | null {
+  const t = text.trim();
+  const m = t.match(/^(\d+):(\d{1,2}(?:\.\d+)?)$/);
+  if (m) return Number(m[1]) * 60 + Number(m[2]);
+  if (/^\d+(\.\d+)?$/.test(t)) return Number(t);
+  return null;
+}

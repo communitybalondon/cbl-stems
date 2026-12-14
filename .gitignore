@@ -22,6 +22,9 @@ build/
 *.aiff
 models/*.local.yaml
 
+# Browser app (the build in src/cbl_stems/web IS committed)
+ui/node_modules/
+
 # OS / editors
 .DS_Store
 Thumbs.db

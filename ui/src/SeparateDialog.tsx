@@ -1,0 +1,178 @@
+import { useMemo, useState, type CSSProperties } from "react";
+import { api, formatDuration, stemColour, type EngineInfo, type Job } from "./api";
+
+type Props = {
+  songs: { slug: string; title: string }[];
+  info: EngineInfo | null;
+  jobs: Job[];
+  onClose: () => void;
+};
+
+// Pick a model, device and stems, start the job, then follow its progress here.
+export default function SeparateDialog({ songs, info, jobs, onClose }: Props) {
+  const installed = info?.models.filter((m) => m.installed) ?? [];
+  const firstChoice = installed.find((m) => m.id === info?.default_model) ?? installed[0];
+  const [modelId, setModelId] = useState(firstChoice?.id ?? "");
+  const [device, setDevice] = useState("auto");
+  const model = info?.models.find((m) => m.id === modelId);
+  const [unticked, setUnticked] = useState<Set<string>>(new Set());
+  const [jobIds, setJobIds] = useState<number[] | null>(null);
+  const [error, setError] = useState("");
+
+  const myJobs = useMemo(() => jobs.filter((j) => jobIds?.includes(j.id)), [jobs, jobIds]);
+  const autoName = info?.devices.find((d) => d.id === info.auto_device)?.name ?? "";
+
+  async function start() {
+    if (!model) return;
+    setError("");
+    const keep = model.stems.filter((s) => !unticked.has(s));
+    try {
+      const res = await api.separate(
+        songs.map((s) => s.slug),
+        model.id,
+        device,
+        keep.length === model.stems.length ? null : keep,
+      );
+      if (res.added.length === 0) setError("Already queued or running.");
+      setJobIds(res.added);
+    } catch (e) {
+      setError(String((e as Error).message));
+    }
+  }
+
+  const toggle = (stem: string) =>
+    setUnticked((prev) => {
+      const next = new Set(prev);
+      if (next.has(stem)) next.delete(stem);
+      else next.add(stem);
+      return next;
+    });
+
+  const title = songs.length === 1 ? songs[0].title : `${songs.length} songs`;
+  const allFinished = myJobs.length > 0 && myJobs.every((j) => !["queued", "running"].includes(j.state));
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal" role="dialog" aria-label="Separate">
+        <h2>Separate: {title}</h2>
+
+        {jobIds === null ? (
+          <>
+            {!info && <p className="muted">Reading the engine…</p>}
+            {info && installed.length === 0 && (
+              <p className="warning">
+                No model is downloaded yet. In Terminal, in the cbl-stems folder, run{" "}
+                <code>uv run cbl-stems download</code>, then reopen this.
+              </p>
+            )}
+            {info && installed.length > 0 && (
+              <>
+                <label className="field">
+                  <span>Model</span>
+                  <select value={modelId} onChange={(e) => setModelId(e.target.value)}>
+                    {info.models.map((m) => (
+                      <option key={m.id} value={m.id} disabled={!m.installed}>
+                        {m.name}
+                        {m.installed ? "" : " (not downloaded)"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {info.models.some((m) => !m.installed) && (
+                  <p className="hint">
+                    To use a model that isn't downloaded: <code>uv run cbl-stems download &lt;model-id&gt;</code>
+                  </p>
+                )}
+                <label className="field">
+                  <span>Device</span>
+                  <select value={device} onChange={(e) => setDevice(e.target.value)}>
+                    <option value="auto">Automatic ({autoName})</option>
+                    {info.devices.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {model && (
+                  <div className="field">
+                    <span>Stems to keep</span>
+                    <div className="stem-checks">
+                      {model.stems.map((s) => (
+                        <label key={s} className="check" style={{ "--c": stemColour(s) } as CSSProperties}>
+                          <input type="checkbox" checked={!unticked.has(s)} onChange={() => toggle(s)} />
+                          {s}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <p className="hint">
+                  The whole song is processed either way; unticked stems just aren't saved. On the Apple GPU a
+                  5-minute song takes about 2–3 minutes; on the CPU about 10× longer.
+                </p>
+              </>
+            )}
+            {error && <p className="error-text">{error}</p>}
+            <div className="buttons">
+              <button onClick={onClose}>Close</button>
+              <button
+                className="primary"
+                disabled={!model || model.stems.length === unticked.size}
+                onClick={start}
+              >
+                Start
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            {myJobs.map((j) => (
+              <JobProgress key={j.id} job={j} showTitle={songs.length > 1} />
+            ))}
+            {error && <p className="error-text">{error}</p>}
+            <div className="buttons">
+              <button onClick={onClose}>{allFinished ? "Close" : "Close (keeps running)"}</button>
+              {allFinished && songs.length === 1 && myJobs[0]?.state === "done" && (
+                <a className="button primary" href={`#/song/${encodeURIComponent(songs[0].slug)}`} onClick={onClose}>
+                  Open song
+                </a>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function JobProgress({ job, showTitle = true }: { job: Job; showTitle?: boolean }) {
+  const pct = Math.round(job.progress * 100);
+  const running = job.state === "running";
+  let status = job.message;
+  if (job.state === "queued") status = "Waiting for the job before it";
+  if (running && job.progress > 0) {
+    status = `Separating ${pct}%` + (job.eta_seconds != null ? ` · about ${formatDuration(job.eta_seconds)} left` : "");
+  }
+  if (job.state === "done") status = `Done in ${formatDuration(job.elapsed_seconds)}`;
+  return (
+    <div className={`job job-${job.state}`}>
+      <div className="job-line">
+        {showTitle && <strong>{job.title}</strong>}
+        <span>{status}</span>
+        {(job.state === "queued" || running) && (
+          <button className="small" onClick={() => api.cancelJob(job.id)}>
+            Cancel
+          </button>
+        )}
+      </div>
+      {(running || job.state === "done") && (
+        <div className="progress">
+          <div style={{ width: `${pct}%` }} />
+        </div>
+      )}
+      {job.device_name && <div className="muted small-text">On {job.device_name}</div>}
+      {job.state === "failed" && <div className="error-text">{job.error}</div>}
+    </div>
+  );
+}
