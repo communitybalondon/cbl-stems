@@ -135,6 +135,7 @@ dependencies = [
     { name = "omegaconf" },
     { name = "onnxruntime" },
     { name = "packaging" },
+    { name = "pylibrb" },
     { name = "python-multipart" },
     { name = "python-stretch" },
     { name = "pyyaml" },
@@ -168,6 +169,7 @@ requires-dist = [
     { name = "omegaconf" },
     { name = "onnxruntime", specifier = ">=1.20" },
     { name = "packaging" },
+    { name = "pylibrb", specifier = ">=0.1.2" },
     { name = "python-multipart", specifier = ">=0.0.18" },
     { name = "python-stretch", specifier = ">=0.3.1" },
     { name = "pyyaml", specifier = ">=6" },
@@ -1542,6 +1544,24 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/49/2e/ced460408999b33da6b31b0021b0f37d329e202d4169aeb164493778f25b/pygments-2.21.0.tar.gz", hash = "sha256:610ca751c9bc2492b38eb9a38a7fbc93edbbb2d7182edaf34e66ae493dee5c8c", size = 5005329, upload-time = "2026-08-17T08:02:48.824Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/71/46/17f022dd3e953bf20a04a028a21ec746d942f8d2af30fa0f124fa0e6a684/pygments-2.21.0-py3-none-any.whl", hash = "sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9", size = 1250147, upload-time = "2026-08-17T08:02:44.912Z" },
+]
+
+[[package]]
+name = "pylibrb"
+version = "0.1.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c9/96/4ed0cedacc7763c11b44a238240ae037f2290120fd619039aadff466a02d/pylibrb-0.1.2.tar.gz", hash = "sha256:206b5857dd4d073d7bc87a4aeb22d7d235e671b8256c999c41ffbe098228a3ba", size = 33254, upload-time = "2023-12-03T22:11:00.74Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b8/4b/912369be7e3bc667117c5fe645b1022a7d970733a6ee1123d2f305ee133e/pylibrb-0.1.2-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:6c93ac459d219348ec8ea41fcb0e8a37a2dd8dde23e7ec60af7a2555702623a3", size = 1581311, upload-time = "2023-12-03T22:10:37.073Z" },
+    { url = "https://files.pythonhosted.org/packages/9e/01/2d7c14f25fd5dd2af3319fdf09a8370eaae1acd700d2695a55bf9b3d2a2c/pylibrb-0.1.2-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:9be5d357b1801eac7676e18a04b02e4d979c75f0b453dfbb14b95e69154d0844", size = 2171809, upload-time = "2023-12-03T22:10:38.603Z" },
+    { url = "https://files.pythonhosted.org/packages/03/5f/5a2858df85e4dc9095c38dd4d97b76f1706e10334c7e57c967c2baf74325/pylibrb-0.1.2-cp311-cp311-win_amd64.whl", hash = "sha256:0815af8a5e8ad2c10f85f70fa5906943ac8f70b823f4e40c9e80d70c292399f9", size = 1983391, upload-time = "2023-12-03T22:10:40.536Z" },
+    { url = "https://files.pythonhosted.org/packages/f6/44/09da209c85c1a669d0947dca139d116c78fe452b9bcbc3c64bc3972f729a/pylibrb-0.1.2-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:60380fd59fb286700d3f950e9db6388cee1b27a1ab27a1c6ee8e509fd9cd68cf", size = 1578248, upload-time = "2023-12-03T22:10:43.839Z" },
+    { url = "https://files.pythonhosted.org/packages/fc/dc/6611dd8376ffcb388d53cc9f3c05417091e74e828b2b3e04ec08cfaa2445/pylibrb-0.1.2-cp312-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:7088cb716fe07540f28bd26bf11315eec73fe6578a7d1d7d55d07019190098df", size = 2168347, upload-time = "2023-12-03T22:10:45.164Z" },
+    { url = "https://files.pythonhosted.org/packages/f8/e0/5cbac14c76f8e3cf151c2b6444fe340eeaf9f3097016a5ad205bbc4e753f/pylibrb-0.1.2-cp312-abi3-win_amd64.whl", hash = "sha256:8ab810bd58581da194b4c4bfb8883033dc122a63842ba8d27e2faad084761fe6", size = 1982171, upload-time = "2023-12-03T22:10:47.007Z" },
 ]
 
 [[package]]
