@@ -12,6 +12,7 @@ import {
 } from "./api";
 import { JobProgress } from "./SeparateDialog";
 import { SongsFolder } from "./Welcome";
+import { quitApp } from "./lifecycle";
 
 type Props = { info: EngineInfo | null; jobs: Job[]; onInfoChanged: () => void };
 
@@ -81,7 +82,7 @@ export default function Models({ info, jobs, onInfoChanged }: Props) {
   return (
     <div className="page models">
       <header className="topbar">
-        <a className="back" href="#/" title="Library">
+        <a className="button back" href="#/" title="Back to the library">
           ‹ Library
         </a>
         <h1>Models</h1>
@@ -89,6 +90,11 @@ export default function Models({ info, jobs, onInfoChanged }: Props) {
         <button className="primary" onClick={() => setAdding(true)}>
           Add a model…
         </button>
+        {info?.packaged && (
+          <button onClick={() => quitApp()} title="Stop CBL Stems (closing its window does too)">
+            Quit
+          </button>
+        )}
       </header>
 
       {error && <div className="banner error">{error}</div>}

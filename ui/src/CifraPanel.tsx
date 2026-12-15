@@ -182,8 +182,23 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
 
   const query = `transpose=${transpose}&capo=${capo}`;
   async function copyText() {
-    const text = await fetch(`/api/songs/${encodeURIComponent(slug)}/cifra.txt?${query}`).then((r) => r.text());
-    await navigator.clipboard.writeText(text);
+    // Both kinds: formatted (Word, Pages, Google Docs: fixed-width font so the chords stay over
+    // their syllables, chords bold in colour) and plain text (WhatsApp, Notes...).
+    const base = `/api/songs/${encodeURIComponent(slug)}`;
+    const [text, html] = await Promise.all([
+      fetch(`${base}/cifra.txt?${query}`).then((r) => r.text()),
+      fetch(`${base}/cifra.html?${query}`).then((r) => r.text()),
+    ]);
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/plain": new Blob([text], { type: "text/plain" }),
+          "text/html": new Blob([html], { type: "text/html" }),
+        }),
+      ]);
+    } catch {
+      await navigator.clipboard.writeText(text); // a browser without formatted copy
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   }
@@ -237,8 +252,12 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
             <button className="small" onClick={() => setPasteOpen(true)}>
               Lyrics…
             </button>
-            <button className="small" onClick={copyText} title="Plain text, chords above the words">
-              {copied ? "Copied" : "Copy text"}
+            <button
+              className="small"
+              onClick={copyText}
+              title="Copies the chart with its formatting (chords lined up over the words): paste into Word, Pages or Google Docs; plain text elsewhere"
+            >
+              {copied ? "Copied" : "Copy"}
             </button>
             <a className="button small" href={`/api/songs/${encodeURIComponent(slug)}/cifra.pdf?${query}`} target="_blank" rel="noreferrer">
               PDF

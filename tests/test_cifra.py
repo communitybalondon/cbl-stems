@@ -157,3 +157,18 @@ def test_heard_text_lines_and_mismatch_ratio():
     assert lyrics.heard_text(lyr).splitlines() == ["Cantai que o Salvador chegou", "acolhe a terra ao rei", "ó vós nações"]
     aligned = lyrics.align(lyrics.parse_pasted("Joy to the world\nCantai que o Salvador"), lyr["words"])
     assert lyrics.match_ratio(aligned) == pytest.approx(4 / 8)
+
+
+def test_formatted_copy_keeps_chords_over_their_syllables():
+    from cbl_stems import cifra
+
+    data = {"title": "Song <1>", "key": "C major", "blocks": [
+        {"type": "section", "text": "Verse"},
+        {"type": "line", "words": [{"text": "Can", "start": 0, "end": 0.5, "chords": [{"c": "C", "i": 0}]},
+                                   {"text": "tai", "start": 0.5, "end": 1, "chords": [{"c": "G", "i": 0}]}]}]}
+    text = cifra.render_text(data)
+    html = cifra.render_html(data)
+    assert "Song &lt;1&gt;" in html and "[Verse]" in html                      # escaped title, section
+    assert "Courier New" in html and "font-weight:bold;color:#b45309" in html  # fixed width; chords bold
+    chord_line = next(ln for ln in text.splitlines() if "G" in ln and "C" in ln)
+    assert chord_line.replace(" ", "&nbsp;") in html                           # same spacing as the text

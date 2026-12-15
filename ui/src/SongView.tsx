@@ -32,6 +32,7 @@ import { Player, computePeaks, dbToGain, type Loop } from "./player";
 import { ChordStrip, Ruler } from "./Ruler";
 import SeparateDialog, { JobProgress } from "./SeparateDialog";
 import { activeJob, INACTIVE_EVENT } from "./useJobs";
+import { quitApp } from "./lifecycle";
 import Waveform, { type Grid, type View } from "./Waveform";
 import { semitoneLabel, transposeChord, transposeKey, usesFlats } from "./music";
 
@@ -179,6 +180,11 @@ export default function SongView({ slug, info, jobs }: Props) {
             Export…
           </button>
         )}
+        {info?.packaged && (
+          <button onClick={() => quitApp()} title="Stop CBL Stems (closing its window does too)">
+            Quit
+          </button>
+        )}
       </header>
 
       {run && <div className="run-info muted small-text">{runInfo(run)}</div>}
@@ -233,7 +239,7 @@ export default function SongView({ slug, info, jobs }: Props) {
 
 function BackLink() {
   return (
-    <a className="back" href="#/" title="Library">
+    <a className="button back" href="#/" title="Back to the library">
       ‹ Library
     </a>
   );

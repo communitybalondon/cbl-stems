@@ -72,7 +72,7 @@ packaging/             the Mac app + Windows installer (M6)
   launcher.py          what the app runs: first-start setup with uv (progress page), starts/restarts the engine
   build.py             builds dist/CBL-Stems-<v>-mac.zip and -windows-setup.exe (bundles uv)
   windows/*.nsi        NSIS: installer + the small "CBL Stems.exe" the shortcuts start
-  assets/, make_icon.py  the icon
+  assets/, make_icon.py  the icon (icon-source.png -> .icns, .ico, ui/public/icon-*.png)
 models/registry.yaml   built-in model list
 vendor/msst            submodule, pinned
 tests/                 pytest (no model weights needed)

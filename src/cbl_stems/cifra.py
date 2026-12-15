@@ -342,6 +342,46 @@ def render_text(cifra: dict, transpose: int = 0, capo: int = 0) -> str:
     return text.strip() + "\n"
 
 
+def render_html(cifra: dict, transpose: int = 0, capo: int = 0) -> str:
+    """The same chart as render_text, as HTML for pasting into Word, Pages or Google Docs:
+    a fixed-width font (so each chord stays over its syllable), chords bold in colour, section
+    names bold. Spaces are kept as non-breaking spaces, which word processors don't squash."""
+    import html as h
+
+    name = chord_namer(cifra, transpose, capo)
+    title, info = header_lines(cifra, transpose, capo)
+    mono = "font-family:'Courier New',Courier,monospace;font-size:11pt;margin:0;white-space:pre"
+
+    def line(text: str, style: str = "") -> str:
+        body = h.escape(text).replace(" ", "&nbsp;") or "&nbsp;"
+        return f'<p style="{mono}{";" + style if style else ""}">{body}</p>'
+
+    chord_style = "font-weight:bold;color:#b45309"
+    out = [f'<p style="font-family:Arial,sans-serif;font-size:16pt;font-weight:bold;margin:0 0 2pt">{h.escape(title)}</p>',
+           f'<p style="font-family:Arial,sans-serif;font-size:10pt;color:#555555;margin:0 0 10pt">{h.escape(info)}</p>']
+    blank = False
+    for b in cifra["blocks"]:
+        if b["type"] == "section":
+            out.append(f'<p style="{mono};font-weight:bold;margin-top:8pt">[{h.escape(b["text"])}]</p>')
+            blank = False
+        elif b["type"] == "break":
+            if not blank:
+                out.append(line(""))
+                blank = True
+        elif b["type"] == "instrumental":
+            names = [name(c) for c in b["chords"]]
+            for k in range(0, len(names), 8):
+                out.append(line("| " + " | ".join(names[k:k + 8]) + " |", chord_style))
+            blank = False
+        elif b["type"] == "line":
+            chords, words = _text_pair(b["words"], name)
+            if chords:
+                out.append(line(chords, chord_style))
+            out.append(line(words))
+            blank = False
+    return "<html><body>\n" + "\n".join(out) + "\n</body></html>\n"
+
+
 # --- PDF ----------------------------------------------------------------------------------------
 def render_pdf(cifra: dict, transpose: int = 0, capo: int = 0) -> bytes:
     from reportlab.lib.colors import HexColor

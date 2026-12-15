@@ -682,6 +682,13 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
 
         return Response(cf.render_text(_cifra_or_404(slug), transpose, capo), media_type="text/plain; charset=utf-8")
 
+    @app.get("/api/songs/{slug}/cifra.html")
+    def cifra_html(slug: str, transpose: int = 0, capo: int = 0):
+        """The chart with formatting, for Copy (pastes into Word with the chords lined up)."""
+        from . import cifra as cf
+
+        return HTMLResponse(cf.render_html(_cifra_or_404(slug), transpose, capo))
+
     # --- export -------------------------------------------------------------
     @app.post("/api/songs/{slug}/export")
     def do_export(slug: str, req: ExportRequest):
