@@ -95,7 +95,8 @@ export function ChordStrip({
   return (
     <div className="wave chords">
       {segments
-        .filter((s) => s.chord !== "N" && s.end > view.start && s.start < view.end)
+        // "No chord" (a riff in unison, a break) is shown as N.C. when it lasts a while.
+        .filter((s) => (s.chord !== "N" || s.end - s.start >= 1.5) && s.end > view.start && s.start < view.end)
         .map((s) => {
           const a = Math.max(view.start, s.start);
           const b = Math.min(view.end, s.end);
@@ -103,15 +104,15 @@ export function ChordStrip({
           return (
             <div
               key={`${s.start}-${s.chord}`}
-              className={`chord ${now ? "now" : ""}`}
+              className={`chord ${now ? "now" : ""} ${s.chord === "N" ? "nc" : ""}`}
               style={{ left: `${((a - view.start) / span) * 100}%`, width: `${((b - a) / span) * 100}%` }}
-              title={`${s.chord} (${formatTime(s.start, true)})`}
+              title={`${s.chord === "N" ? "No chord" : s.chord} (${formatTime(s.start, true)})`}
               onMouseDown={(e) => {
                 e.stopPropagation();
                 onSeek(Math.max(0, s.start));
               }}
             >
-              {s.chord}
+              {s.chord === "N" ? "N.C." : s.chord}
             </div>
           );
         })}

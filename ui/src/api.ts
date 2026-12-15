@@ -106,10 +106,21 @@ export type Analysis = {
     time_signature: string;
   } | null;
   key: { name: string; confidence: number; alternative: string; source: string };
-  chords?: { segments: ChordSegment[]; source: string };
+  chords?: ChordSet;
+  chord_engine?: string; // which finder's chords are used ("jiang", "btc", "v1")
+  chord_sets?: Record<string, ChordSet>; // every finder's chords
   metre?: string; // the most likely time signature
   metres?: Record<string, Metre>; // every reading that makes sense (3/4 or 6/8, 4/4 or 12/8)
 };
+
+export type ChordSet = { segments: ChordSegment[]; source: string; method?: string; engine?: string; seconds?: number };
+
+/** The chord finders, in the order they're offered. */
+export const CHORD_ENGINES: [string, string][] = [
+  ["jiang", "Jiang"],
+  ["btc", "BTC"],
+  ["v1", "Original (v1)"],
+];
 
 export type Metre = {
   label: string;
@@ -173,7 +184,7 @@ export type Job = {
   slug: string;
   title: string;
   model_id: string | null;
-  kind: "separate" | "analyse" | "lyrics" | "notes" | "download" | "add_model";
+  kind: "separate" | "analyse" | "chords" | "lyrics" | "notes" | "download" | "add_model";
   device: string;
   stems: string[] | null;
   state: "queued" | "running" | "done" | "failed" | "cancelled";
@@ -233,6 +244,8 @@ export const api = {
   separate: (slugs: string[], model_id: string, device: string | null, stems: string[] | null) =>
     call<{ added: number[] }>("POST", "/api/jobs", { slugs, model_id, device, stems }),
   analyse: (slugs: string[]) => call<{ added: number[] }>("POST", "/api/jobs", { slugs, kind: "analyse" }),
+  findChords: (slug: string) => call<{ added: number[] }>("POST", "/api/jobs", { slugs: [slug], kind: "chords" }),
+  chooseChords: (slug: string, engine: string) => call<{ analysis: Analysis }>("PUT", `/api/songs/${encodeURIComponent(slug)}/chords`, { engine }),
   pasteLyrics: (slug: string, text: string) =>
     call<{ needs_transcription: boolean }>("POST", `/api/songs/${enc(slug)}/lyrics`, { text }),
   cancelJob: (id: number) => call<{ cancelled: boolean }>("DELETE", `/api/jobs/${id}`),

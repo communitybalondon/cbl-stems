@@ -92,7 +92,7 @@ class Strict(BaseModel):
 
 class JobRequest(Strict):
     slugs: list[str]
-    kind: str = "separate"      # or "analyse", "lyrics", "notes" (stems = which ones)
+    kind: str = "separate"      # or "analyse", "chords" (trained chord finders only), "lyrics", "notes" (stems = which ones)
     model_id: str | None = None
     language: str | None = None  # lyrics only
     device: str | None = None    # None = the device chosen in Settings
@@ -131,6 +131,10 @@ class SettingsChange(Strict):
     app_window: bool | None = None    # packaged app: its own window (used from the next start)
     keep_tone: bool | None = None     # player: formant compensation on key changes
     drums_keep_pitch: bool | None = None  # player: key changes skip the drums
+
+
+class ChordEngineChoice(Strict):
+    engine: str
 
 
 class QuitRequest(Strict):
@@ -645,6 +649,20 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
         current["edited"] = True
         cf.save(slug, current)
         return current
+
+    @app.put("/api/songs/{slug}/chords")
+    def choose_chords(slug: str, req: ChordEngineChoice):
+        """Use one chord finder's chords for this song (the cifra follows unless edited)."""
+        from . import analysis
+        from . import cifra as cf
+
+        try:
+            result = analysis.use_chords(slug, req.engine)
+        except KeyError as e:
+            raise _not_found(e)
+        except (RuntimeError, ValueError) as e:
+            raise HTTPException(400, str(e))
+        return {"analysis": result, "cifra": cf.read(slug)}
 
     @app.post("/api/songs/{slug}/cifra/rebuild")
     def rebuild_cifra(slug: str):

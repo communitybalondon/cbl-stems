@@ -79,10 +79,11 @@ type Props = {
   capo: number;
   setCapo: (n: number) => void;
   onSeek: (t: number) => void;
+  chords?: unknown; // the song's chords: when they change (another finder), the cifra is read again
 };
 
 // The cifra: lyrics with chords above, following the song as it plays.
-export default function CifraPanel({ slug, jobs, position, offset, transpose, capo, setCapo, onSeek }: Props) {
+export default function CifraPanel({ slug, jobs, position, offset, transpose, capo, setCapo, onSeek, chords }: Props) {
   const [info, setInfo] = useState<CifraInfo | null>(null);
   const [error, setError] = useState("");
   const [language, setLanguage] = useState("");
@@ -101,7 +102,7 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
       .catch((e) => setError(String(e)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug]);
-  useEffect(load, [load]);
+  useEffect(load, [load, chords]);
 
   const lyricsJob = jobs.find((j) => j.slug === slug && j.kind === "lyrics" && (j.state === "queued" || j.state === "running"));
   const lyricsDone = jobs.filter((j) => j.slug === slug && j.kind === "lyrics" && j.state === "done").length;

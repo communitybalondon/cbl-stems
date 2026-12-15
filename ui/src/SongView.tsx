@@ -16,6 +16,7 @@ import {
   formatDuration,
   formatTime,
   stemColour,
+  CHORD_ENGINES,
   type Analysis,
   type EngineInfo,
   type Job,
@@ -197,7 +198,9 @@ export default function SongView({ slug, info, jobs }: Props) {
           run={run}
           analysis={analysis}
           analysing={job?.kind === "analyse"}
+          findingChords={job?.kind === "chords"}
           canAnalyse={!job}
+          onAnalysisChanged={() => reload(true)}
           mixer={mixer}
           setMixer={setMixer}
           practice={practice}
@@ -267,7 +270,9 @@ type MixdeskProps = {
   run: Run;
   analysis: Analysis | null;
   analysing: boolean;
+  findingChords: boolean;
   canAnalyse: boolean;
+  onAnalysisChanged: () => void;
   mixer: Mixer;
   setMixer: Dispatch<SetStateAction<Mixer>>;
   practice: PracticeSettings;
@@ -278,7 +283,7 @@ type MixdeskProps = {
   handoff: MutableRefObject<Handoff | null>;
 };
 
-function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, practice, setPractice, onExport, jobs, live, handoff }: MixdeskProps) {
+function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, onAnalysisChanged, mixer, setMixer, practice, setPractice, onExport, jobs, live, handoff }: MixdeskProps) {
   const playerRef = useRef<Player | null>(null);
   const [loadedStems, setLoadedStems] = useState<string[]>([]);
   const [loadError, setLoadError] = useState("");
@@ -685,7 +690,9 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
         onMetre={(m) => setPractice((p) => ({ ...p, metre: m === analysis?.metre ? null : m }))}
         transpose={practice.transpose}
         analysing={analysing}
+        findingChords={findingChords}
         canAnalyse={canAnalyse}
+        onChordsChanged={onAnalysisChanged}
         speed={practice.speed}
         slug={slug}
         nowChord={nowChord?.chord !== "N" ? nowChord?.chord : undefined}
@@ -1009,6 +1016,7 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
         <CifraPanel
           slug={slug}
           jobs={jobs}
+          chords={analysis?.chords}
           position={position}
           offset={run.start || 0}
           transpose={practice.transpose}
@@ -1035,7 +1043,9 @@ function InfoStrip({
   onMetre,
   transpose,
   analysing,
+  findingChords,
   canAnalyse,
+  onChordsChanged,
   speed,
   slug,
   nowChord,
@@ -1047,7 +1057,9 @@ function InfoStrip({
   onMetre: (label: string) => void;
   transpose: number;
   analysing: boolean;
+  findingChords: boolean;
   canAnalyse: boolean;
+  onChordsChanged: () => void;
   speed: number;
   slug: string;
   nowChord?: string;
@@ -1128,10 +1140,74 @@ function InfoStrip({
           {nextChord && <span className="muted"> → {nextChord}</span>}
         </div>
       )}
+      <ChordsFrom
+        analysis={analysis}
+        slug={slug}
+        busy={findingChords}
+        canRun={canAnalyse && !analysing}
+        onChanged={onChordsChanged}
+      />
       <div className="spacer" />
       <button className="small ghost" disabled={!canAnalyse || analysing} onClick={() => api.analyse([slug])} title="Run the analysis again">
         {analysing ? "Analysing…" : "Re-analyse"}
       </button>
+    </div>
+  );
+}
+
+/** Which chord finder's chords to use; for songs analysed before the trained finders, a button to run them. */
+function ChordsFrom({
+  analysis,
+  slug,
+  busy,
+  canRun,
+  onChanged,
+}: {
+  analysis: Analysis;
+  slug: string;
+  busy: boolean;
+  canRun: boolean;
+  onChanged: () => void;
+}) {
+  const [error, setError] = useState("");
+  const sets = analysis.chord_sets ?? {};
+  const available = CHORD_ENGINES.filter(([id]) => sets[id]);
+  const hasTrained = available.some(([id]) => id !== "v1");
+  if (busy) return <span className="muted small-text">Finding chords with the trained models…</span>;
+  const current = analysis.chord_engine ?? "v1";
+  return (
+    <div className="info chords-from" title={analysis.chords?.method ? `Chords: ${analysis.chords.method}` : undefined}>
+      <span className="label">Chords</span>
+      {available.length > 1 && (
+        <select
+          value={current}
+          onChange={(e) => {
+            setError("");
+            api
+              .chooseChords(slug, e.target.value)
+              .then(onChanged)
+              .catch((err) => setError(String(err.message ?? err)));
+          }}
+          title="Which chord finder to use. Jiang: trained model, most chord types (sus, 7ths, 9ths, slash chords). BTC: trained model, no slash chords. Original: the first finder. The chord strip and the cifra follow (a cifra edited by hand keeps its chords until you press Rebuild)."
+        >
+          {available.map(([id, label]) => (
+            <option key={id} value={id}>
+              {label}
+            </option>
+          ))}
+        </select>
+      )}
+      {!hasTrained && (
+        <button
+          className="small"
+          disabled={!canRun}
+          onClick={() => api.findChords(slug).catch((err) => setError(String(err.message ?? err)))}
+          title="Find the chords with the two trained chord models (Jiang and BTC). Downloads them the first time (about 40 MB). Beats, key and stems stay as they are."
+        >
+          Try the new chord finders
+        </button>
+      )}
+      {error && <span className="error small-text">{error}</span>}
     </div>
   );
 }

@@ -51,6 +51,9 @@ src/cbl_stems/
   beats.py        Beat This! wrapper: our own log-mel (no torchaudio), chunked inference, grid clean-up (DP + bar Viterbi)
   beat_this/      Beat This! model + post-processing, copied (MIT, commit b95c8ab); stable, so not a submodule
   chords.py       chord detection on the beat grid (chroma templates + bass + Viterbi), v1
+  chord_engines.py the trained chord finders (Jiang, BTC): weights download (pinned commits + SHA-256),
+                  full mix -> per-frame chord scores -> Viterbi with changes only on beats; names
+  chord_models/   Jiang 2019 (jiang/, MIT, commit 481f4ce) and BTC (btc/, MIT, commit 2682317), inference code only
   music.py        note/key/chord names and transposition (same rules as ui/src/music.ts)
   lyrics.py       lyrics with word times: faster-whisper on the vocals stem (run in a child process),
                   and lining up pasted lyrics with the sung words

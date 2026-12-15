@@ -4,7 +4,10 @@
 - BPM is a summary of the beat grid: the median, plus the range if the tempo moves.
 - The time signature is the most common number of beats between downbeats, then
   re-read as 6/8 or 12/8 when the rhythm says so (see metre_options).
-- Chords: see chords.py.
+- Chords: three finders, all on the beat grid (chord_engines.py): two trained models
+  (Jiang, BTC) and the first untrained one (chords.py). All are kept under
+  "chord_sets"; "chords" is the one picked for the song ("chord_engine", Jiang unless
+  the user picks another in the song view). The cifra and chord strip use "chords".
 - The key is found from the separated stems *without the drums* (a cleaner
   harmonic picture than the full mix), by comparing the song's pitch-class
   profile with major/minor key profiles. If there are no stems yet, the mix is used.
@@ -265,7 +268,7 @@ def analyse(slug: str, device_pref: str = "auto", *,
     try:
         beats, downbeats = beat_tracker.track(
             mix, beat_tracker.SAMPLE_RATE, device,
-            progress=lambda f: report(0.05 + 0.65 * f), should_cancel=should_cancel, log=log,
+            progress=lambda f: report(0.05 + 0.5 * f), should_cancel=should_cancel, log=log,
         )
     except Exception as e:  # noqa: BLE001
         if device.type == "cpu" or type(e).__name__ == "Cancelled":
@@ -275,23 +278,23 @@ def analyse(slug: str, device_pref: str = "auto", *,
         device = devices.pick("cpu")
         beats, downbeats = beat_tracker.track(
             mix, beat_tracker.SAMPLE_RATE, device,
-            progress=lambda f: report(0.05 + 0.65 * f), should_cancel=should_cancel, log=log,
+            progress=lambda f: report(0.05 + 0.5 * f), should_cancel=should_cancel, log=log,
         )
     tempo = tempo_summary(beats, downbeats)
 
     log("Finding the key")
-    report(0.75)
+    report(0.58)
     audio, key_source = key_audio(slug)
     key = key_from_profile(chroma_profile(audio))
     key["source"] = key_source
-    report(0.85)
+    report(0.6)
 
     log("Finding the chords")
     numbers = beat_numbers(beats, downbeats, tempo["beats_per_bar"] if tempo else 4)
     from . import chords as chord_finder
 
     chord_info = chord_finder.detect_for_song(slug, beats, numbers, key["name"], log=log)
-    report(0.95)
+    report(0.65)
 
     log("Working out the time signature")
     env, low, fps = onset_envelopes(mix.mean(axis=0), beat_tracker.SAMPLE_RATE)
@@ -305,6 +308,10 @@ def analyse(slug: str, device_pref: str = "auto", *,
         # beats and bars, so they change on the beat instead of flickering on eighth notes.
         chord_info = chord_finder.detect_for_song(
             slug, np.array(chosen["beats"]), chosen["beat_numbers"], key["name"], log=log)
+    chord_sets = {"v1": {**chord_info, "engine": "v1"}}
+    chord_sets.update(trained_chords(mix.mean(axis=0), chosen, key["name"], device, log, should_cancel,
+                                     lambda f: report(0.68 + 0.3 * f)))
+    engine = chord_engines_default(chord_sets)
     report(1.0)
 
     result = {
@@ -321,10 +328,104 @@ def analyse(slug: str, device_pref: str = "auto", *,
         "metre": metre,
         "metres": metres,
         "key": key,
-        "chords": chord_info,
+        "chords": chord_sets[engine],
+        "chord_engine": engine,
+        "chord_sets": chord_sets,
     }
     (folder / "analysis.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     return result
+
+
+def chord_engines_default(chord_sets: dict, wanted: str | None = None) -> str:
+    from .chord_engines import DEFAULT_ENGINE
+
+    for engine in (wanted, DEFAULT_ENGINE, "btc", "v1"):
+        if engine and engine in chord_sets:
+            return engine
+    return next(iter(chord_sets))
+
+
+def trained_chords(mono: np.ndarray, grid: dict, key_name: str | None, device, log: Callable[[str], None],
+                   should_cancel: Callable[[], bool] | None, progress: Callable[[float], None]) -> dict:
+    """Chords from the trained finders on this beat grid. A finder that fails (e.g. its
+    weights can't be downloaded) is left out, with a line in the log, instead of failing
+    the whole analysis."""
+    from . import chord_engines
+
+    out = {}
+    for i, engine in enumerate(chord_engines.TRAINED):
+        if should_cancel and should_cancel():
+            raise chord_engines.downloads.Cancelled()
+        log(f"Finding the chords: {chord_engines.ENGINES[engine]}")
+        try:
+            out[engine] = chord_engines.find(engine, mono, grid["beats"], grid["beat_numbers"],
+                                             grid["tempo"].get("beats_per_bar", 4), key_name, device,
+                                             log=log, should_cancel=should_cancel)
+        except chord_engines.downloads.Cancelled:
+            raise
+        except Exception as e:  # noqa: BLE001
+            if type(e).__name__ == "Cancelled":
+                raise
+            log(f"Couldn't use {chord_engines.ENGINES[engine]}: {type(e).__name__}: {e}")
+        progress((i + 1) / len(chord_engines.TRAINED))
+    return out
+
+
+def find_chords(slug: str, device_pref: str = "auto", *,
+                progress: Callable[[float], None] | None = None,
+                should_cancel: Callable[[], bool] | None = None,
+                log: Callable[[str], None] = print) -> dict:
+    """Run the trained chord finders on an analysed song (its beats, bars and key as they
+    are), keeping the first finder's chords. For songs analysed before the trained finders."""
+    from . import devices
+
+    folder = library.song_dir(slug)
+    current = library.read_analysis(folder)
+    if not current or not current.get("beats"):
+        raise RuntimeError("Analyse the song first.")
+    src = library.source_file(folder)
+    report = progress or (lambda f: None)
+    device = devices.pick(device_pref)
+    log(f"Device: {devices.describe(device)}")
+    log("Loading audio")
+    mono = audio_io.load(src, KEY_SR, 2).mean(axis=0)
+    report(0.05)
+    sets = dict(current.get("chord_sets") or {})
+    if "v1" not in sets and current.get("chords"):
+        sets["v1"] = {**current["chords"], "engine": "v1"}
+    grid = {"beats": current["beats"], "beat_numbers": current["beat_numbers"], "tempo": current.get("tempo") or {}}
+    sets.update(trained_chords(mono, grid, (current.get("key") or {}).get("name"), device, log, should_cancel,
+                               lambda f: report(0.05 + 0.9 * f)))
+    wanted = current.get("chord_engine")
+    if wanted in (None, "v1") and any(e in sets for e in ("jiang", "btc")):
+        wanted = None   # songs from before: move on to the trained finder
+    current["chord_sets"] = sets
+    report(1.0)
+    return use_chords(slug, chord_engines_default(sets, wanted), current)
+
+
+def use_chords(slug: str, engine: str, current: dict | None = None) -> dict:
+    """Make one finder's chords the song's chords. The cifra follows unless it was edited
+    by hand (then the Rebuild button in the cifra brings the new chords in)."""
+    from . import cifra
+
+    folder = library.song_dir(slug)
+    current = current or library.read_analysis(folder)
+    if not current:
+        raise RuntimeError("Analyse the song first.")
+    sets = current.get("chord_sets") or {}
+    if engine not in sets:
+        raise ValueError(f"No chords from '{engine}' for this song yet.")
+    current["chord_engine"] = engine
+    current["chords"] = sets[engine]
+    (folder / "analysis.json").write_text(json.dumps(current, indent=1), encoding="utf-8")
+    sheet = cifra.read(slug)
+    if sheet and not sheet.get("edited"):
+        try:
+            cifra.build(slug)
+        except RuntimeError:
+            pass
+    return current
 
 
 def read(slug: str) -> dict | None:

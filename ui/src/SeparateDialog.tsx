@@ -165,7 +165,7 @@ export function JobProgress({ job, showTitle = true }: { job: Job; showTitle?: b
   const pct = Math.round(job.progress * 100);
   const running = job.state === "running";
   const what = {
-    analyse: "Analysing", lyrics: "Finding lyrics", notes: "Finding notes", separate: "Separating",
+    analyse: "Analysing", chords: "Finding chords", lyrics: "Finding lyrics", notes: "Finding notes", separate: "Separating",
     download: "Downloading", add_model: "Adding",
   }[job.kind];
   const timed = job.kind === "separate" || job.kind === "download"; // long enough for a time-left estimate
@@ -183,7 +183,7 @@ export function JobProgress({ job, showTitle = true }: { job: Job; showTitle?: b
   }
   if (job.state === "done")
     status = `${{
-      analyse: "Analysed", lyrics: "Lyrics found", notes: "Notes found", separate: "Separated",
+      analyse: "Analysed", chords: "Chords found", lyrics: "Lyrics found", notes: "Notes found", separate: "Separated",
       download: "Downloaded", add_model: "Added",
     }[job.kind]} in ${formatDuration(job.elapsed_seconds)}`;
   return (
