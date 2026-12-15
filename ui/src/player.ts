@@ -4,9 +4,12 @@
 // Two ways of feeding them, so normal playback is never touched by time-stretching:
 //   - speed 100%: one AudioBufferSourceNode per stem, all started on the same audio-clock
 //     time (sample-locked). A source can only be started once, so pause/seek make new ones.
-//   - any other speed: ONE Signalsmith Stretch node with 2 channels per stem (12 for 6 stems).
-//     One node means every stem is stretched with the same timing, so they stay locked
-//     together and still add up to the song.
+//   - any other speed or key: Signalsmith Stretch, 2 channels per stem in one node, so every
+//     stem is stretched with the same timing and they stay locked together. The drums get a
+//     node of their own (same settings, same timing, same latency), so a key change can leave
+//     them at their own pitch: cymbals and snare don't go dull when the song is tuned down.
+// Pitch options: "keep tone" turns on the stretcher's formant compensation (voices and
+// instruments keep their natural colour when the key changes, like Elastique's formant mode).
 // The A-B loop works the same in both, and a click can play on the detected beats.
 
 import SignalsmithStretch from "signalsmith-stretch";
@@ -42,8 +45,11 @@ export class Player {
   private loop: Loop | null = null;
   duration = 0;
 
-  private stretch: StretchNode | null = null;
+  private stretch: StretchNode | null = null; // every stem except the drums
+  private drumStretch: StretchNode | null = null; // the drums, when the song has them
   private stretchReady: Promise<StretchNode> | null = null;
+  private keepTone = true;
+  private drumsKeepPitch = true;
   private stretchLatency = 0;
   private usingStretch = false;
 
@@ -240,9 +246,9 @@ export class Player {
     const pos = this.positionAt(when);
     if (needStretch && this.usingStretch) {
       // already stretching: just change the rate/pitch, smoothly
-      void this.stretch!.schedule({ output: when, outputTime: when, rate, semitones });
       this.rate = rate;
       this.semitones = semitones;
+      this.scheduleAll(when, { rate });
     } else {
       this.stopEngine(when);
       this.rate = rate;
@@ -271,13 +277,10 @@ export class Player {
       this.usingStretch = false;
     } else {
       const l = this.loop;
-      void this.stretch!.schedule({
-        output: when,
-        outputTime: when,
+      this.scheduleAll(when, {
         active: true,
         input: from,
         rate: this.rate,
-        semitones: this.semitones,
         loopStart: l ? l.start : 0,
         loopEnd: l ? l.end : 0,
       });
@@ -298,10 +301,33 @@ export class Player {
         ch.source = null;
       }
     }
-    if (this.usingStretch && this.stretch) {
-      void this.stretch.schedule({ output: when, outputTime: when, active: false });
-    }
+    if (this.usingStretch) this.scheduleAll(when, { active: false });
     this.usingStretch = false;
+  }
+
+  /** The same change on both stretch nodes, with each one's pitch settings added. */
+  private scheduleAll(when: number, change: Record<string, number | boolean>) {
+    const base = { output: when, outputTime: when, ...change };
+    void this.stretch?.schedule({
+      ...base,
+      semitones: this.semitones,
+      formantCompensation: this.keepTone,
+    });
+    void this.drumStretch?.schedule({
+      ...base,
+      semitones: this.drumsKeepPitch ? 0 : this.semitones,
+      formantCompensation: false,
+    });
+  }
+
+  /**
+   * keepTone: formant compensation on key changes. drumsKeepPitch: key changes leave the drums
+   * alone (speed changes still apply to them). Both can change while playing.
+   */
+  setPitchOptions(opts: { keepTone?: boolean; drumsKeepPitch?: boolean }) {
+    if (opts.keepTone !== undefined) this.keepTone = opts.keepTone;
+    if (opts.drumsKeepPitch !== undefined) this.drumsKeepPitch = opts.drumsKeepPitch;
+    if (this.playing && this.usingStretch) this.scheduleAll(this.ctx.currentTime + START_DELAY, {});
   }
 
   /** Create the stretch node the first time the speed or key is changed (this doubles the audio memory). */
@@ -309,38 +335,50 @@ export class Player {
     if (this.stretchReady) return this.stretchReady;
     this.stretchReady = (async () => {
       const stems = this.order.length ? this.order : [...this.channels.keys()];
-      const n = stems.length * 2;
-      const node = (await SignalsmithStretch(this.ctx, {
-        numberOfInputs: 1,
-        numberOfOutputs: 1,
-        outputChannelCount: [n],
-        channelCount: 2,
-      })) as StretchNode;
-      // Channels 2i and 2i+1 are stem i (left, right).
+      // The drums go on their own node only if there's something else to keep pitched.
+      const drums = stems.includes("drums") && stems.length > 1 ? ["drums"] : [];
+      const pitched = stems.filter((s) => !drums.includes(s));
       const length = Math.max(...stems.map((s) => this.channels.get(s)!.buffer.length));
-      const arrays: Float32Array[] = [];
-      for (const s of stems) {
-        const b = this.channels.get(s)!.buffer;
-        for (let c = 0; c < 2; c++) {
-          const data = new Float32Array(length);
-          data.set(b.getChannelData(Math.min(c, b.numberOfChannels - 1)));
-          arrays.push(data);
-        }
-      }
-      await node.addBuffers(arrays);
-      const split = this.ctx.createChannelSplitter(n);
-      node.connect(split);
-      stems.forEach((s, i) => {
-        const merge = this.ctx.createChannelMerger(2);
-        split.connect(merge, 2 * i, 0);
-        split.connect(merge, 2 * i + 1, 1);
-        merge.connect(this.channels.get(s)!.gain);
-      });
-      this.stretchLatency = (await node.latency()) || 0;
-      this.stretch = node;
-      return node;
+      const main = await this.makeStretch(pitched, length);
+      const drumNode = drums.length ? await this.makeStretch(drums, length) : null;
+      // Both nodes have the same settings, so the same latency: they stay sample-aligned.
+      this.stretchLatency = (await main.latency()) || 0;
+      if (drumNode) this.stretchLatency = Math.max(this.stretchLatency, (await drumNode.latency()) || 0);
+      this.stretch = main;
+      this.drumStretch = drumNode;
+      return main;
     })();
     return this.stretchReady;
+  }
+
+  /** One stretch node playing the given stems: channels 2i and 2i+1 are stem i (left, right). */
+  private async makeStretch(stems: string[], length: number): Promise<StretchNode> {
+    const n = stems.length * 2;
+    const node = (await SignalsmithStretch(this.ctx, {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [n],
+      channelCount: 2,
+    })) as StretchNode;
+    const arrays: Float32Array[] = [];
+    for (const s of stems) {
+      const b = this.channels.get(s)!.buffer;
+      for (let c = 0; c < 2; c++) {
+        const data = new Float32Array(length); // equal lengths, so every stem lines up
+        data.set(b.getChannelData(Math.min(c, b.numberOfChannels - 1)));
+        arrays.push(data);
+      }
+    }
+    await node.addBuffers(arrays);
+    const split = this.ctx.createChannelSplitter(n);
+    node.connect(split);
+    stems.forEach((s, i) => {
+      const merge = this.ctx.createChannelMerger(2);
+      split.connect(merge, 2 * i, 0);
+      split.connect(merge, 2 * i + 1, 1);
+      merge.connect(this.channels.get(s)!.gain);
+    });
+    return node;
   }
 
   // --- mixer --------------------------------------------------------------------------

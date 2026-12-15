@@ -129,6 +129,8 @@ class SettingsChange(Strict):
     library: str | None = None        # packaged app: songs folder, used after a restart
     welcome_done: bool | None = None
     app_window: bool | None = None    # packaged app: its own window (used from the next start)
+    keep_tone: bool | None = None     # player: formant compensation on key changes
+    drums_keep_pitch: bool | None = None  # player: key changes skip the drums
 
 
 class QuitRequest(Strict):

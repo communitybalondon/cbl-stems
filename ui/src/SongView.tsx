@@ -287,6 +287,18 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
   const [memory, setMemory] = useState(0);
+  // Pitch options for key changes (app-wide, saved in settings.json).
+  const [keepTone, setKeepTone] = useState(true);
+  const [drumsKeepPitch, setDrumsKeepPitch] = useState(true);
+  useEffect(() => {
+    api
+      .settings()
+      .then((s) => {
+        setKeepTone(s.keep_tone ?? true);
+        setDrumsKeepPitch(s.drums_keep_pitch ?? true);
+      })
+      .catch(() => {});
+  }, []);
   const [dragLoop, setDragLoop] = useState<Loop | null>(null);
   const [view, setView] = useState<View>({ start: 0, end: 0 }); // the part of the song on screen
   const [follow, setFollow] = useState(true); // keep the playhead on screen while playing
@@ -404,6 +416,15 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
     const p = playerRef.current;
     void p?.setTranspose(practice.transpose).then(() => setMemory(p.memoryBytes()));
   }, [practice.transpose, loadedStems]);
+
+  useEffect(() => {
+    playerRef.current?.setPitchOptions({ keepTone, drumsKeepPitch });
+  }, [keepTone, drumsKeepPitch, loadedStems]);
+  const changePitchOption = useCallback((change: { keep_tone?: boolean; drums_keep_pitch?: boolean }) => {
+    if (change.keep_tone !== undefined) setKeepTone(change.keep_tone);
+    if (change.drums_keep_pitch !== undefined) setDrumsKeepPitch(change.drums_keep_pitch);
+    void api.saveSettings(change).catch(() => {});
+  }, []);
 
   const setTranspose = useCallback(
     (n: number) => setPractice((p) => ({ ...p, transpose: Math.max(-6, Math.min(6, n)) })),
@@ -767,6 +788,22 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
               title={`Back to the original key${analysis ? ` (${analysis.key.name})` : ""}`}
             >
               ↺ Original{analysis ? ` (${analysis.key.name})` : ""}
+            </button>
+          )}
+          <button
+            className={`toggle-btn small ${keepTone ? "on" : ""}`}
+            title="Keep tone: on key changes, voices and instruments keep their natural colour instead of going darker (down) or thinner (up). Like Elastique's formant setting."
+            onClick={() => changePitchOption({ keep_tone: !keepTone })}
+          >
+            Keep tone
+          </button>
+          {run.stems.includes("drums") && (
+            <button
+              className={`toggle-btn small ${drumsKeepPitch ? "on" : ""}`}
+              title="On: key changes leave the drums at their own pitch, so cymbals and snare stay bright (speed changes still apply). Off: the drums move with the key."
+              onClick={() => changePitchOption({ drums_keep_pitch: !drumsKeepPitch })}
+            >
+              Drums keep pitch
             </button>
           )}
         </div>

@@ -231,3 +231,8 @@ def test_settings(home):
         assert c.put("/api/settings", json={"device": "gpu?"}).status_code == 400
         assert c.put("/api/settings", json={"device": "cpu"}).json()["device"] == "cpu"
         assert c.get("/api/settings").json()["device"] == "cpu"
+        # player pitch options: both on unless turned off
+        got = c.get("/api/settings").json()
+        assert got["keep_tone"] is True and got["drums_keep_pitch"] is True
+        assert c.put("/api/settings", json={"drums_keep_pitch": False}).json()["drums_keep_pitch"] is False
+        assert c.get("/api/settings").json()["keep_tone"] is True

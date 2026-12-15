@@ -26,6 +26,13 @@ The 0.6.0 Mac app opened with no warning (the zip came through his folder, not a
 - Owner: "fine for now, we can improve it later".
 - **Experiment (15 Dec 2026, not released; git branch `experiment/chords-notes`):** piano/bass notes as evidence, an added-9th allowance in major/minor shapes (worship keys play B add9 = B C# F#, which also spells F#sus4), stronger bass when its notes are known. On Falai v1 and v2 then mostly agreed; with no correct chords to compare against it couldn't be judged. Next time: get the right chords for ~1 minute of a song (the owner marks them; a bar table was given in the chat) and score v1, v2 and a trained model (BTC) against them. Falai 2:37-3:07 is a unison riff (bass, keys and guitar together): no chord there is right.
 
+### 0.7.4 (15 Dec 2026): Keep tone, drums keep their pitch
+Owner: on the Mac slowing down sounds clean (like Elastique Pro in Reaper), on Windows tuning down sounds muffled (like Reaper's default). Same stretcher and settings on both, so most likely slowing down (pitch kept) was compared with tuning down (everything moves down, including cymbal shimmer and formants). Owner to compare the same change on both machines. Added:
+- **Keep tone** (on by default): Signalsmith's `formantCompensation` on key changes. Offline measurement in Chrome (a 150 Hz buzz with fixed resonances, brightness as spectral centroid): −5 st loses ~720 Hz of brightness without it, ~590 Hz with it; +5 st gains ~880 Hz without, ~565 Hz with. So it helps, partly. `formantBaseHz` hints (100–400 Hz) changed little: left on 0 (automatic).
+- **Drums keep pitch** (on by default, shown when the run has a drums stem): the drums play through a second stretch node with the same timing and settings but no key change (speed still applies). Offline test: onsets of the two nodes agree within ~2 ms with a key change on one (the transient smear of pitch shifting), exactly when settings match; latency identical (120 ms). Drum bleed in the other stems still moves with the key.
+- Both are app-wide settings (`keep_tone`, `drums_keep_pitch` in settings.json), switchable while playing, next to the Key buttons.
+- Owner said the Dock icon isn't a big deal: parked.
+
 ### 0.7.3 (15 Dec 2026): owner's requests
 - 0.7.2 confirmed on the Mac: the app window is no longer sluggish.
 - **Quit** in the song view and on the Models screen too (top right; packaged app only); **‹ Library** is a button.

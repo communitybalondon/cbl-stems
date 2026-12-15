@@ -14,6 +14,8 @@ DEFAULTS = {
     "library": "",          # packaged app: the songs folder ("" = Documents/CBL Stems); used after a restart
     "welcome_done": False,  # packaged app: the Welcome page has been through
     "app_window": True,     # packaged app: open in its own window (Chrome/Edge app mode) rather than a tab
+    "keep_tone": True,      # player: formant compensation on key changes (keeps voices' natural colour)
+    "drums_keep_pitch": True,  # player: key changes leave the drums at their own pitch
 }
 
 
