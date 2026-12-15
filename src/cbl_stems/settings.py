@@ -16,6 +16,7 @@ DEFAULTS = {
     "app_window": True,     # packaged app: open in its own window (Chrome/Edge app mode) rather than a tab
     "keep_tone": True,      # player: formant compensation on key changes (keeps voices' natural colour)
     "drums_keep_pitch": True,  # player: key changes leave the drums at their own pitch
+    "hq_pitch": False,      # key changes also rendered with Rubber Band R3 (pitch_hq.py); off by default
 }
 
 

@@ -54,6 +54,8 @@ src/cbl_stems/
   chord_engines.py the trained chord finders (Jiang, BTC): weights download (pinned commits + SHA-256),
                   full mix -> per-frame chord scores -> Viterbi with changes only on beats; names
   chord_models/   Jiang 2019 (jiang/, MIT, commit 481f4ce) and BTC (btc/, MIT, commit 2682317), inference code only
+  pitch_hq.py     high-quality key change: Rubber Band R3 renders of a run's stems per key (pylibrb, GPL),
+                  cached in <song>/pitched/<run>/<tag>/; job kind "pitch"; also used by exports
   music.py        note/key/chord names and transposition (same rules as ui/src/music.ts)
   lyrics.py       lyrics with word times: faster-whisper on the vocals stem (run in a child process),
                   and lining up pasted lyrics with the sung words
@@ -80,8 +82,9 @@ models/registry.yaml   built-in model list
 vendor/msst            submodule, pinned
 tests/                 pytest (no model weights needed)
 ui/                    browser app source (Vite + React + TS); `npm run build` writes src/cbl_stems/web
-  src/player.ts        Web Audio playback: buffer sources at 100%, one 12-channel Signalsmith Stretch node
-                       otherwise; A-B loop; click scheduler (in a Worker tick) on the beat grid
+  src/player.ts        Web Audio playback: buffer sources at 100%, otherwise Signalsmith Stretch (one node for
+                       the pitched stems, one for the drums so key changes can skip them; Keep tone = formant
+                       compensation); useBaked() swaps in high-quality renders; A-B loop; click scheduler
   src/Library.tsx, SeparateDialog.tsx, SongView.tsx, Ruler.tsx (bars + chords), Waveform.tsx, ExportDialog.tsx,
   CifraPanel.tsx (cifra view/editor), PianoRoll.tsx (canvas piano roll), Models.tsx (Models screen + Add a model),
   Welcome.tsx (packaged app's first start + songs folder), lifecycle.ts (Quit / Restart), music.ts (transposition)

@@ -1,6 +1,6 @@
 [project]
 name = "cbl-stems"
-version = "0.8.1"
+version = "0.8.2"
 description = "Local stem separation + practice tool (CBL Stems). Engine, CLI and browser app."
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
@@ -34,6 +34,8 @@ dependencies = [
   "demucs>=4.1",
   # M6: an ffmpeg binary inside the Python packages, so the packaged app opens MP3/M4A/video
   "imageio-ffmpeg>=0.5",
+  # 0.8.2: high-quality key change (Rubber Band R3, GPL; ready-made wheels for Mac, Windows, Linux)
+  "pylibrb>=0.1.2",
 ]
 
 [dependency-groups]

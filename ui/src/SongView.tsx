@@ -295,12 +295,15 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
   // Pitch options for key changes (app-wide, saved in settings.json).
   const [keepTone, setKeepTone] = useState(true);
   const [drumsKeepPitch, setDrumsKeepPitch] = useState(true);
+  const [hq, setHq] = useState(false);
+  const [hqState, setHqState] = useState<"" | "preparing" | "loading" | "ready" | "failed">("");
   useEffect(() => {
     api
       .settings()
       .then((s) => {
         setKeepTone(s.keep_tone ?? true);
         setDrumsKeepPitch(s.drums_keep_pitch ?? true);
+        setHq(s.hq_pitch ?? false);
       })
       .catch(() => {});
   }, []);
@@ -425,11 +428,56 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
   useEffect(() => {
     playerRef.current?.setPitchOptions({ keepTone, drumsKeepPitch });
   }, [keepTone, drumsKeepPitch, loadedStems]);
-  const changePitchOption = useCallback((change: { keep_tone?: boolean; drums_keep_pitch?: boolean }) => {
+  const changePitchOption = useCallback((change: { keep_tone?: boolean; drums_keep_pitch?: boolean; hq_pitch?: boolean }) => {
     if (change.keep_tone !== undefined) setKeepTone(change.keep_tone);
     if (change.drums_keep_pitch !== undefined) setDrumsKeepPitch(change.drums_keep_pitch);
+    if (change.hq_pitch !== undefined) setHq(change.hq_pitch);
     void api.saveSettings(change).catch(() => {});
   }, []);
+
+  // High quality: ask the engine for a Rubber Band render of this key (it queues one if it
+  // isn't there yet); when it's ready, decode it and let the player switch to it.
+  const pitchJobsDone = jobs.filter((j) => j.slug === slug && j.kind === "pitch" && j.state === "done").length;
+  const pitchJobFailed = jobs.some((j) => j.slug === slug && j.kind === "pitch" && j.state === "failed");
+  useEffect(() => {
+    const p = playerRef.current;
+    if (!p || loadedStems.length !== run.stems.length) return;
+    const semis = practice.transpose;
+    if (!hq || semis === 0) {
+      void p.useBaked(null).then(() => setMemory(p.memoryBytes()));
+      setHqState("");
+      return;
+    }
+    let stale = false;
+    const skip = drumsKeepPitch && run.stems.includes("drums") && run.stems.length > 1 ? ["drums"] : [];
+    api
+      .pitched(slug, run.name, semis, keepTone, skip)
+      .then(async (r) => {
+        if (stale) return;
+        if (!r.ready) {
+          setHqState("preparing"); // a job is rendering it; when it's done this runs again
+          return;
+        }
+        setHqState("loading");
+        const buffers = new Map<string, AudioBuffer>();
+        await Promise.all(
+          r.stems.map(async (stem) => {
+            const res = await fetch(api.pitchedUrl(slug, run.name, r.tag, stem));
+            if (!res.ok) throw new Error(`${res.status}`);
+            buffers.set(stem, await p.ctx.decodeAudioData(await res.arrayBuffer()));
+          }),
+        );
+        if (stale) return;
+        await p.useBaked(semis, buffers);
+        setMemory(p.memoryBytes());
+        setHqState("ready");
+      })
+      .catch(() => !stale && setHqState("failed"));
+    return () => {
+      stale = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hq, practice.transpose, keepTone, drumsKeepPitch, loadedStems, pitchJobsDone, slug, run.name]);
 
   const setTranspose = useCallback(
     (n: number) => setPractice((p) => ({ ...p, transpose: Math.max(-6, Math.min(6, n)) })),
@@ -797,21 +845,49 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
               ↺ Original{analysis ? ` (${analysis.key.name})` : ""}
             </button>
           )}
-          <button
-            className={`toggle-btn small ${keepTone ? "on" : ""}`}
-            title="Keep tone: on key changes, voices and instruments keep their natural colour instead of going darker (down) or thinner (up). Like Elastique's formant setting."
-            onClick={() => changePitchOption({ keep_tone: !keepTone })}
-          >
-            Keep tone
-          </button>
-          {run.stems.includes("drums") && (
-            <button
-              className={`toggle-btn small ${drumsKeepPitch ? "on" : ""}`}
-              title="On: key changes leave the drums at their own pitch, so cymbals and snare stay bright (speed changes still apply). Off: the drums move with the key."
-              onClick={() => changePitchOption({ drums_keep_pitch: !drumsKeepPitch })}
+          <details className="pitch-opts">
+            <summary className="small" title="Key change options">⚙</summary>
+            <div className="pitch-menu">
+              <label title="On key changes, voices and instruments keep their natural colour instead of going darker (down) or thinner (up). Like Elastique's formant setting.">
+                <input type="checkbox" checked={keepTone} onChange={() => changePitchOption({ keep_tone: !keepTone })} />
+                <span>
+                  <strong>Keep tone</strong>
+                  <small>voices keep their natural colour</small>
+                </span>
+              </label>
+              {run.stems.includes("drums") && (
+                <label title="Key changes leave the drums at their own pitch, so cymbals and snare stay bright (speed changes still apply).">
+                  <input
+                    type="checkbox"
+                    checked={drumsKeepPitch}
+                    onChange={() => changePitchOption({ drums_keep_pitch: !drumsKeepPitch })}
+                  />
+                  <span>
+                    <strong>Drums keep pitch</strong>
+                    <small>key changes skip the drums</small>
+                  </span>
+                </label>
+              )}
+              <label title="Key changes are also worked out with Rubber Band's best engine (like Elastique in Reaper). It takes a little while per key (kept for next time); you hear the live version until it's ready, then it switches at the same spot. Exports use it too.">
+                <input type="checkbox" checked={hq} onChange={() => changePitchOption({ hq_pitch: !hq })} />
+                <span>
+                  <strong>High quality</strong>
+                  <small>prepares each key with Rubber Band (takes a moment)</small>
+                </span>
+              </label>
+            </div>
+          </details>
+          {hq && practice.transpose !== 0 && hqState && (
+            <span
+              className={`muted small-text ${hqState === "failed" || (hqState === "preparing" && pitchJobFailed) ? "error" : ""}`}
+              title="High-quality key change (Rubber Band)"
             >
-              Drums keep pitch
-            </button>
+              {hqState === "ready"
+                ? "HQ ✓"
+                : hqState === "failed" || (hqState === "preparing" && pitchJobFailed)
+                  ? "HQ failed (live version playing)"
+                  : "HQ preparing…"}
+            </span>
           )}
         </div>
 

@@ -52,7 +52,10 @@ export type Settings = {
   app_window: boolean;
   keep_tone: boolean; // player: formant compensation on key changes
   drums_keep_pitch: boolean; // player: key changes leave the drums alone
+  hq_pitch: boolean; // key changes also rendered in high quality (Rubber Band) by the engine
 };
+
+export type PitchedStatus = { ready: boolean; tag: string; stems: string[]; job: number | null };
 
 export type EngineInfo = {
   version: string;
@@ -185,7 +188,7 @@ export type Job = {
   slug: string;
   title: string;
   model_id: string | null;
-  kind: "separate" | "analyse" | "chords" | "lyrics" | "notes" | "download" | "add_model";
+  kind: "separate" | "analyse" | "chords" | "pitch" | "lyrics" | "notes" | "download" | "add_model";
   device: string;
   stems: string[] | null;
   state: "queued" | "running" | "done" | "failed" | "cancelled";
@@ -245,6 +248,14 @@ export const api = {
   separate: (slugs: string[], model_id: string, device: string | null, stems: string[] | null) =>
     call<{ added: number[] }>("POST", "/api/jobs", { slugs, model_id, device, stems }),
   analyse: (slugs: string[]) => call<{ added: number[] }>("POST", "/api/jobs", { slugs, kind: "analyse" }),
+  pitched: (slug: string, run: string, semitones: number, formant: boolean, skip: string[]) =>
+    call<PitchedStatus>("POST", `/api/songs/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run)}/pitched`, {
+      semitones,
+      formant,
+      skip,
+    }),
+  pitchedUrl: (slug: string, run: string, tag: string, stem: string) =>
+    `/api/songs/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run)}/pitched/${tag}/${encodeURIComponent(stem)}.flac`,
   findChords: (slug: string) => call<{ added: number[] }>("POST", "/api/jobs", { slugs: [slug], kind: "chords" }),
   chooseChords: (slug: string, engine: string) => call<{ analysis: Analysis }>("PUT", `/api/songs/${encodeURIComponent(slug)}/chords`, { engine }),
   pasteLyrics: (slug: string, text: string) =>

@@ -7,6 +7,7 @@ what you export is what you heard.
 
 from __future__ import annotations
 
+import os
 import re
 import zipfile
 from pathlib import Path
@@ -101,6 +102,43 @@ def retune(audio: np.ndarray, sr: int, semitones: float = 0, speed: float = 1.0)
     return st.process(np.ascontiguousarray(audio, dtype=np.float32))
 
 
+def retune_tracks(tracks: dict[str, np.ndarray], sr: int, semitones: float, speed: float, *,
+                  keep_tone: bool = False, drums_keep_pitch: bool = False, hq: bool = False) -> dict[str, np.ndarray]:
+    """Key/speed change for several stems, as the player does it: the drums can keep their
+    pitch; with hq, the key change is Rubber Band R3 (formant-preserving with keep_tone),
+    stem by stem, then the speed change (Signalsmith) for all of them together. Without hq
+    it's Signalsmith for all (no formant option there). Every path keeps the timing, so the
+    stems still line up."""
+    if not tracks or (not semitones and speed == 1):
+        return tracks
+    n = min(a.shape[1] for a in tracks.values())
+    tracks = {s: a[:, :n] for s, a in tracks.items()}
+    still = [s for s in tracks if drums_keep_pitch and s == "drums"]
+    moved = [s for s in tracks if s not in still]
+    out: dict[str, np.ndarray] = {}
+
+    def together(names: list[str], semis: float) -> None:
+        if not names:
+            return
+        y = retune(np.concatenate([tracks[s] for s in names]), sr, semis, speed)
+        out.update({s: y[2 * i: 2 * i + 2] for i, s in enumerate(names)})
+
+    if hq and semitones and moved:
+        from concurrent.futures import ThreadPoolExecutor
+
+        from . import pitch_hq
+
+        with ThreadPoolExecutor(max(1, min(len(moved), os.cpu_count() or 2))) as ex:
+            shifted = dict(zip(moved, ex.map(lambda s: pitch_hq.shift(tracks[s], sr, semitones, keep_tone), moved)))
+        tracks = {**tracks, **shifted}
+        together(moved, 0)
+    else:
+        together(moved, semitones)
+    together(still, 0)
+    m = min(a.shape[1] for a in out.values())
+    return {s: out[s][:, :m] for s in tracks}
+
+
 def _retune_label(semitones: float, speed: float) -> str:
     parts = []
     if semitones:
@@ -118,9 +156,11 @@ def _write(path: Path, audio: np.ndarray, sr: int, fmt: str) -> None:
 
 def export(slug: str, run: str, *, kind: str, stems: list[str] | None = None, mixer: dict | None = None,
            fmt: str = "wav", start: float = 0.0, end: float | None = None,
-           semitones: float = 0, speed: float = 1.0) -> dict:
+           semitones: float = 0, speed: float = 1.0, keep_tone: bool = False, drums_keep_pitch: bool = False,
+           hq: bool = False) -> dict:
     """kind: "stems" (one file per selected stem) or "mix" (one file, the mixer as set).
-    semitones / speed: key change and speed change (pitch kept), as in the player.
+    semitones / speed: key change and speed change (pitch kept), as in the player, with
+    its pitch options (see retune_tracks).
 
     Returns {"folder", "files": [names], "download": name, "gain_db", "note"}.
     """
@@ -152,11 +192,8 @@ def export(slug: str, run: str, *, kind: str, stems: list[str] | None = None, mi
         sr = 44100
         for s in chosen:
             tracks[s], sr = _read(library.stem_file(slug, run, s), start, end)
-        if semitones or speed != 1:
-            # all stems in one go (2 channels each), so they stay locked together
-            n = min(a.shape[1] for a in tracks.values())
-            together = retune(np.concatenate([a[:, :n] for a in tracks.values()]), sr, semitones, speed)
-            tracks = {s: together[2 * i: 2 * i + 2] for i, s in enumerate(tracks)}
+        tracks = retune_tracks(tracks, sr, semitones, speed, keep_tone=keep_tone,
+                               drums_keep_pitch=drums_keep_pitch, hq=hq)
         peak = max(float(np.abs(a).max(initial=0)) for a in tracks.values()) * undo
         gain = undo if peak <= CEILING else undo * CEILING / peak   # same gain for all: they still add up
         names = []
@@ -168,18 +205,20 @@ def export(slug: str, run: str, *, kind: str, stems: list[str] | None = None, mi
     else:
         settings = mixer.get("stems", {})
         playing = audible_stems(mixer, info["stems"])
-        mix = None
         sr = 44100
+        parts = {}
         for s in playing:
             audio, sr = _read(library.stem_file(slug, run, s), start, end)
             st = settings.get(s, {})
-            audio = apply_pan(audio * undo * db_to_gain(float(st.get("volume_db", 0.0))), float(st.get("pan", 0.0)))
-            mix = audio if mix is None else mix + audio
-        if mix is None:  # everything muted: write silence of the right length
+            parts[s] = apply_pan(audio * undo * db_to_gain(float(st.get("volume_db", 0.0))), float(st.get("pan", 0.0)))
+        if not parts:  # everything muted: write silence of the right length
             ref, sr = _read(library.stem_file(slug, run, info["stems"][0]), start, end)
-            mix = np.zeros_like(ref)
+            mix = retune(np.zeros_like(ref), sr, semitones, speed)
+        else:
+            parts = retune_tracks(parts, sr, semitones, speed, keep_tone=keep_tone,
+                                  drums_keep_pitch=drums_keep_pitch, hq=hq)
+            mix = sum(parts.values())
         mix = mix * db_to_gain(float(mixer.get("master_db", 0.0)))
-        mix = retune(mix, sr, semitones, speed)
         peak = float(np.abs(mix).max(initial=0))
         gain = 1.0 if peak <= CEILING else CEILING / peak
         name = f"{title} - {mix_label(mixer, info['stems'])}{suffix}.{fmt}"

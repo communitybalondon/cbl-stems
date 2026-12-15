@@ -130,7 +130,14 @@ class SettingsChange(Strict):
     welcome_done: bool | None = None
     app_window: bool | None = None    # packaged app: its own window (used from the next start)
     keep_tone: bool | None = None     # player: formant compensation on key changes
+    hq_pitch: bool | None = None      # key changes also rendered with Rubber Band (pitch_hq.py)
     drums_keep_pitch: bool | None = None  # player: key changes skip the drums
+
+
+class PitchRequest(Strict):
+    semitones: int
+    formant: bool = True
+    skip: list[str] = []        # stems left at their own pitch (the drums, with "Drums keep pitch")
 
 
 class ChordEngineChoice(Strict):
@@ -650,6 +657,43 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
         cf.save(slug, current)
         return current
 
+    # --- high-quality key change (Rubber Band renders, pitch_hq.py) ----------------------
+    @app.post("/api/songs/{slug}/runs/{run}/pitched")
+    def pitched(slug: str, run: str, req: PitchRequest):
+        """Is the high-quality render of this key ready? If not, queue it (once), and drop
+        renders still waiting for keys this song isn't on any more."""
+        from . import pitch_hq
+
+        if not -12 <= req.semitones <= 12 or req.semitones == 0:
+            raise HTTPException(400, "Key change must be between -12 and +12 semitones (not 0).")
+        try:
+            st = pitch_hq.status(slug, run, req.semitones, req.formant, req.skip)
+        except KeyError as e:
+            raise _not_found(e)
+        want = {"run": run, "semitones": req.semitones, "formant": req.formant, "skip": sorted(req.skip)}
+        jobs = app.state.jobs
+        waiting = [j for j in jobs.snapshot_jobs() if j.kind == "pitch" and j.slug == slug and j.state in ("queued", "running")]
+        same = next((j for j in waiting if j.payload == want), None)
+        for j in waiting:
+            if j is not same:   # an older key: stop it (stems it finished stay cached)
+                jobs.cancel(j.id)
+        if st["ready"]:
+            return {**st, "job": None}
+        if same is None:
+            same = jobs.submit(slug, None, kind="pitch", payload=want)
+        return {**st, "job": same.id}
+
+    @app.get("/api/songs/{slug}/runs/{run}/pitched/{tag}/{stem}.flac")
+    def pitched_file(slug: str, run: str, tag: str, stem: str):
+        try:
+            folder = library.song_dir(slug) / "pitched" / library._check_name(run) / library._check_name(tag)
+            path = folder / f"{library._check_name(stem)}.flac"
+        except (KeyError, ValueError) as e:
+            raise _not_found(e)
+        if not path.is_file():
+            raise HTTPException(404, "Not rendered (yet).")
+        return FileResponse(path, media_type="audio/flac")
+
     @app.put("/api/songs/{slug}/chords")
     def choose_chords(slug: str, req: ChordEngineChoice):
         """Use one chord finder's chords for this song (the cifra follows unless edited)."""
@@ -713,9 +757,13 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
     @app.post("/api/songs/{slug}/export")
     def do_export(slug: str, req: ExportRequest):
         try:
+            from . import settings
+
+            prefs = settings.load()   # the same pitch options as the player
             return export.export(slug, req.run, kind=req.kind, stems=req.stems, mixer=req.mixer,
                                  fmt=req.format, start=req.start, end=req.end,
-                                 semitones=req.semitones, speed=req.speed)
+                                 semitones=req.semitones, speed=req.speed, keep_tone=prefs["keep_tone"],
+                                 drums_keep_pitch=prefs["drums_keep_pitch"], hq=prefs["hq_pitch"])
         except KeyError as e:
             raise _not_found(e)
         except ValueError as e:

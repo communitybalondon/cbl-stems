@@ -10,6 +10,9 @@
 //     them at their own pitch: cymbals and snare don't go dull when the song is tuned down.
 // Pitch options: "keep tone" turns on the stretcher's formant compensation (voices and
 // instruments keep their natural colour when the key changes, like Elastique's formant mode).
+// High quality: the engine renders the key change with Rubber Band (pitch_hq.py); useBaked()
+// swaps those files in at the same spot. They already carry the key change, so at 100% speed
+// they play untouched; any other key goes back to the live stretcher straight away.
 // The A-B loop works the same in both, and a click can play on the detected beats.
 
 import SignalsmithStretch from "signalsmith-stretch";
@@ -22,6 +25,7 @@ type StretchNode = AudioWorkletNode & {
 
 type Channel = {
   buffer: AudioBuffer;
+  baked: AudioBuffer | null; // the high-quality render for bakedSemis, if in use
   gain: GainNode;
   pan: StereoPannerNode;
   source: AudioBufferSourceNode | null;
@@ -29,7 +33,8 @@ type Channel = {
 
 export type Loop = { start: number; end: number };
 
-const START_DELAY = 0.05; // seconds: lets everything be scheduled before the start time
+const START_DELAY = 0.05;
+const FORMANT_BASE_HZ = 120; // keep tone: rough fundamental for the formant analysis (0 = track it) // seconds: lets everything be scheduled before the start time
 const CLICK_AHEAD = 0.15; // seconds of clicks scheduled in advance
 
 export class Player {
@@ -50,6 +55,8 @@ export class Player {
   private stretchReady: Promise<StretchNode> | null = null;
   private keepTone = true;
   private drumsKeepPitch = true;
+  private bakedSemis: number | null = null; // key change the baked buffers carry
+  private stretchGen = 0; // bumped when the stretch nodes are dropped, so a late setup throws itself away
   private stretchLatency = 0;
   private usingStretch = false;
 
@@ -106,7 +113,7 @@ export class Player {
     const gain = this.ctx.createGain();
     const pan = this.ctx.createStereoPanner();
     gain.connect(pan).connect(this.master);
-    this.channels.set(stem, { buffer, gain, pan, source: null });
+    this.channels.set(stem, { buffer, baked: null, gain, pan, source: null });
     this.duration = Math.max(this.duration, buffer.duration);
   }
 
@@ -127,9 +134,27 @@ export class Player {
     return this.rate;
   }
 
-  /** The original buffers play untouched unless the speed or the key is changed. */
+  /** The buffer a stem plays from: the high-quality render if in use, else the original. */
+  private playBuffer(ch: Channel): AudioBuffer {
+    return ch.baked ?? ch.buffer;
+  }
+
+  /** Key change still to apply live to the pitched stems (0 when a render already has it). */
+  private mainSemis(semitones = this.semitones): number {
+    const baked = [...this.channels.entries()].some(([s, ch]) => s !== "drums" && ch.baked);
+    return baked && this.bakedSemis !== null ? semitones - this.bakedSemis : semitones;
+  }
+
+  private drumSemis(semitones = this.semitones): number {
+    const d = this.channels.get("drums");
+    if (d?.baked && this.bakedSemis !== null) return semitones - this.bakedSemis;
+    return this.drumsKeepPitch ? 0 : semitones;
+  }
+
+  /** The buffers play untouched unless the speed or a (live) key change needs the stretcher. */
   private needsStretch(rate = this.rate, semitones = this.semitones) {
-    return rate !== 1 || semitones !== 0;
+    const drumsApart = this.channels.has("drums") && this.channels.size > 1;
+    return rate !== 1 || this.mainSemis(semitones) !== 0 || (drumsApart && this.drumSemis(semitones) !== 0);
   }
 
   // --- the clock ----------------------------------------------------------------------
@@ -233,6 +258,8 @@ export class Player {
 
   private async retune(rate: number, semitones: number) {
     if (rate === this.rate && semitones === this.semitones) return;
+    // A render made for another key: back to the originals (live) before changing.
+    if (this.bakedSemis !== null && semitones !== this.bakedSemis) await this.useBaked(null);
     const needStretch = this.needsStretch(rate, semitones);
     if (!this.playing) {
       this.rate = rate;
@@ -264,7 +291,7 @@ export class Player {
     if (!this.needsStretch()) {
       for (const ch of this.channels.values()) {
         const src = this.ctx.createBufferSource();
-        src.buffer = ch.buffer;
+        src.buffer = this.playBuffer(ch);
         if (this.loop) {
           src.loop = true;
           src.loopStart = this.loop.start;
@@ -308,14 +335,18 @@ export class Player {
   /** The same change on both stretch nodes, with each one's pitch settings added. */
   private scheduleAll(when: number, change: Record<string, number | boolean>) {
     const base = { output: when, outputTime: when, ...change };
+    const main = this.mainSemis();
     void this.stretch?.schedule({
       ...base,
-      semitones: this.semitones,
-      formantCompensation: this.keepTone,
+      semitones: main,
+      formantCompensation: this.keepTone && main !== 0,
+      // A fixed rough fundamental instead of tracking one: on mixed instruments the tracking
+      // jumps about, which made big key changes wobble (measured: 7% steadier at -4/-6).
+      formantBaseHz: FORMANT_BASE_HZ,
     });
     void this.drumStretch?.schedule({
       ...base,
-      semitones: this.drumsKeepPitch ? 0 : this.semitones,
+      semitones: this.drumSemis(),
       formantCompensation: false,
     });
   }
@@ -327,23 +358,75 @@ export class Player {
   setPitchOptions(opts: { keepTone?: boolean; drumsKeepPitch?: boolean }) {
     if (opts.keepTone !== undefined) this.keepTone = opts.keepTone;
     if (opts.drumsKeepPitch !== undefined) this.drumsKeepPitch = opts.drumsKeepPitch;
-    if (this.playing && this.usingStretch) this.scheduleAll(this.ctx.currentTime + START_DELAY, {});
+    if (!this.playing) return;
+    if (this.needsStretch() !== this.usingStretch) this.restartHere();
+    else if (this.usingStretch) this.scheduleAll(this.ctx.currentTime + START_DELAY, {});
+  }
+
+  /** Stop and start again at the same spot (after the way of playing changed). */
+  private restartHere() {
+    const pos = this.position;
+    this.pause();
+    this.offset = pos;
+    void this.play();
+  }
+
+  /**
+   * Use high-quality renders of a key change (stem -> buffer, made for `semitones`), or go
+   * back to the originals (null). Swapped at the current spot.
+   */
+  async useBaked(semitones: number | null, buffers?: Map<string, AudioBuffer>) {
+    if (semitones === null && this.bakedSemis === null) return;
+    const wasPlaying = this.playing;
+    const pos = this.position;
+    if (wasPlaying) this.pause();
+    for (const [stem, ch] of this.channels) ch.baked = semitones !== null ? (buffers?.get(stem) ?? null) : null;
+    this.bakedSemis = semitones;
+    this.dropStretch();
+    this.offset = pos;
+    if (this.needsStretch() && this.order.length) await this.ensureStretch();
+    if (wasPlaying) await this.play();
+  }
+
+  get bakedKey(): number | null {
+    return this.bakedSemis;
+  }
+
+  /** Forget the stretch nodes (they hold copies of the buffers); made again when needed. */
+  private dropStretch() {
+    for (const node of [this.stretch, this.drumStretch]) {
+      if (!node) continue;
+      node.disconnect();
+      void (node as unknown as { dropBuffers?: () => Promise<unknown> }).dropBuffers?.();
+    }
+    this.stretch = null;
+    this.drumStretch = null;
+    this.stretchReady = null;
+    this.usingStretch = false;
+    this.stretchGen++;
   }
 
   /** Create the stretch node the first time the speed or key is changed (this doubles the audio memory). */
   private ensureStretch(): Promise<StretchNode> {
     if (this.stretchReady) return this.stretchReady;
+    const gen = this.stretchGen;
     this.stretchReady = (async () => {
       const stems = this.order.length ? this.order : [...this.channels.keys()];
       // The drums go on their own node only if there's something else to keep pitched.
       const drums = stems.includes("drums") && stems.length > 1 ? ["drums"] : [];
       const pitched = stems.filter((s) => !drums.includes(s));
-      const length = Math.max(...stems.map((s) => this.channels.get(s)!.buffer.length));
+      const length = Math.max(...stems.map((s) => this.playBuffer(this.channels.get(s)!).length));
       const main = await this.makeStretch(pitched, length);
       const drumNode = drums.length ? await this.makeStretch(drums, length) : null;
       // Both nodes have the same settings, so the same latency: they stay sample-aligned.
       this.stretchLatency = (await main.latency()) || 0;
       if (drumNode) this.stretchLatency = Math.max(this.stretchLatency, (await drumNode.latency()) || 0);
+      if (gen !== this.stretchGen) {
+        // the buffers changed while this was being set up: these nodes are out of date
+        main.disconnect();
+        drumNode?.disconnect();
+        return main;
+      }
       this.stretch = main;
       this.drumStretch = drumNode;
       return main;
@@ -362,7 +445,7 @@ export class Player {
     })) as StretchNode;
     const arrays: Float32Array[] = [];
     for (const s of stems) {
-      const b = this.channels.get(s)!.buffer;
+      const b = this.playBuffer(this.channels.get(s)!);
       for (let c = 0; c < 2; c++) {
         const data = new Float32Array(length); // equal lengths, so every stem lines up
         data.set(b.getChannelData(Math.min(c, b.numberOfChannels - 1)));
@@ -484,8 +567,12 @@ export class Player {
   /** How much memory the decoded audio takes (float32 samples), counting the stretch copy if made. */
   memoryBytes(): number {
     let total = 0;
-    for (const ch of this.channels.values()) total += ch.buffer.length * ch.buffer.numberOfChannels * 4;
-    return this.stretch ? total * 2 : total;
+    let baked = 0;
+    for (const ch of this.channels.values()) {
+      total += ch.buffer.length * ch.buffer.numberOfChannels * 4;
+      if (ch.baked) baked += ch.baked.length * ch.baked.numberOfChannels * 4;
+    }
+    return total + baked + (this.stretch ? total : 0);
   }
 
   close() {

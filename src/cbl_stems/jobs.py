@@ -35,7 +35,7 @@ class Job:
     slug: str
     title: str
     model_id: str | None
-    kind: str = "separate"               # "separate", "analyse", "chords", "lyrics", "notes", "download" or "add_model"
+    kind: str = "separate"               # "separate", "analyse", "chords", "pitch", "lyrics", "notes", "download" or "add_model"
     language: str | None = None          # lyrics: "pt", "en"... (None = detect)
     device: str = "auto"
     stems: list[str] | None = None       # stems to keep (None = all)
@@ -50,7 +50,7 @@ class Job:
     progress_started_at: float | None = None
     finished_at: float | None = None
     cancel_requested: bool = False
-    payload: dict | None = None          # add_model: what to add (name, files/links...)
+    payload: dict | None = None          # add_model: what to add (name, files/links...); pitch: run, semitones...
 
     def eta_seconds(self) -> float | None:
         if self.state != "running" or not self.progress_started_at or self.progress <= 0.02:
@@ -72,6 +72,13 @@ def real_work(job: Job, progress, should_cancel, log) -> str:
         from . import analysis
 
         analysis.analyse(job.slug, job.device, progress=progress, should_cancel=should_cancel, log=log)
+        return ""
+    if job.kind == "pitch":
+        from . import pitch_hq
+
+        p = job.payload or {}
+        pitch_hq.render(job.slug, p["run"], int(p["semitones"]), bool(p.get("formant")), p.get("skip") or [],
+                        progress=progress, should_cancel=should_cancel, log=log)
         return ""
     if job.kind == "chords":
         from . import analysis
@@ -152,14 +159,14 @@ class JobManager:
 
     # --- used by the web server ---------------------------------------------
     def submit(self, slug: str, model_id: str | None, device: str = "auto", stems: list[str] | None = None,
-               kind: str = "separate", language: str | None = None) -> Job:
-        if kind not in ("separate", "analyse", "chords", "lyrics", "notes"):
+               kind: str = "separate", language: str | None = None, payload: dict | None = None) -> Job:
+        if kind not in ("separate", "analyse", "chords", "pitch", "lyrics", "notes"):
             raise ValueError(f"Unknown job kind '{kind}'")
         folder = library.song_dir(slug)  # raises if the song doesn't exist
         title = library.song_summary(folder)["title"]
         with self._lock:
             job = Job(id=next(self._ids), slug=slug, title=title, model_id=model_id, device=device,
-                      stems=list(stems) if stems else None, kind=kind, language=language)
+                      stems=list(stems) if stems else None, kind=kind, language=language, payload=payload)
             self._jobs.append(job)
             self._changed()
             self._wake.notify_all()
@@ -203,6 +210,11 @@ class JobManager:
     def snapshot(self) -> list[dict]:
         with self._lock:
             return [j.to_dict() for j in self._jobs]
+
+    def snapshot_jobs(self) -> list[Job]:
+        """The Job objects themselves (read-only use)."""
+        with self._lock:
+            return list(self._jobs)
 
     def active_for(self, slug: str) -> Job | None:
         with self._lock:
@@ -276,7 +288,8 @@ class JobManager:
                         job.message = "Separating" if text.startswith("Chunk") else text.split(" (")[0]
                         if job.progress_started_at is None:  # the time-left estimate counts from here
                             job.progress_started_at = time.time()
-                    elif text.startswith(("Loading", "Out of memory", "Downloading", "Finding", "Working", "Listening")):
+                    elif text.startswith(("Loading", "Out of memory", "Downloading", "Finding", "Working", "Listening",
+                                          "High-quality")):
                         job.message = text
                     self._changed()
 
