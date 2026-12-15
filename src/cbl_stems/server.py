@@ -500,8 +500,11 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
             last_active = -1
             idle = 0.0
             pages.opened(page[:64])
+            server = getattr(app.state, "uvicorn_server", None)
             try:
                 while not await request.is_disconnected():
+                    if server is not None and server.should_exit:
+                        break  # stopping: end the stream so the shutdown is quick and clean
                     if pages.version != last_active:
                         last_active = pages.version
                         yield f"event: active\ndata: {json.dumps({'page': pages.active})}\n\n"

@@ -174,6 +174,10 @@ def test_launcher_opens_an_app_window(monkeypatch, tmp_path):
     launcher = load("cbl_launcher2", "packaging/launcher.py")
     cmd = launcher.window_command("/x/chrome", "http://127.0.0.1:8765/")
     assert cmd[1] == "--app=http://127.0.0.1:8765/" and any(c.startswith("--user-data-dir=") for c in cmd)
+    monkeypatch.setattr(launcher, "MAC", True)          # on a Mac: through `open`, as its own app
+    cmd = launcher.window_command("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "http://x/")
+    assert cmd[:5] == ["open", "-n", "-a", "/Applications/Google Chrome.app", "--args"] and "--app=http://x/" in cmd
+    monkeypatch.setattr(launcher, "MAC", False)
     launcher.SUPPORT.mkdir(parents=True)
     assert launcher.wants_app_window()                   # the default
     launcher.SETTINGS.write_text('{"app_window": false}')

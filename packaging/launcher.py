@@ -446,9 +446,43 @@ def wants_app_window() -> bool:
         return True
 
 
+WINDOW_PROFILE = SUPPORT / "window"   # the app window's own browser profile
+APP_WINDOW = {"used": False}           # did we open one (so Quit can close it)
+
+
 def window_command(exe: str, url: str) -> list[str]:
-    return [exe, f"--app={url}", f"--user-data-dir={SUPPORT / 'window'}", "--no-first-run",
-            "--no-default-browser-check", "--window-size=1440,920", "--class=CBLStems"]
+    flags = [f"--app={url}", f"--user-data-dir={WINDOW_PROFILE}", "--no-first-run",
+             "--no-default-browser-check", "--window-size=1440,920", "--class=CBLStems"]
+    if MAC and ".app/Contents/MacOS/" in exe:
+        # Through macOS's `open`, like the Finder does: the browser runs as its own app, with a Dock
+        # icon and normal priority. Started directly from here it would count as a hidden helper of
+        # CBL Stems (which has no Dock icon) and macOS would slow it down.
+        bundle = exe.split(".app/Contents/MacOS/")[0] + ".app"
+        return ["open", "-n", "-a", bundle, "--args", *flags]
+    return [exe, *flags]
+
+
+def close_app_window() -> None:
+    """Close the app window (when CBL Stems stops): every browser process using its own profile.
+    A page can't always close its own window, so Quit relies on this."""
+    if not APP_WINDOW["used"]:
+        return
+    try:
+        if WINDOWS:
+            script = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*"
+                      + str(WINDOW_PROFILE).replace("'", "''") + "*' } | "
+                      "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
+            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                           timeout=20, capture_output=True, **no_window())
+        else:
+            # (no leading "--" in the pattern: pkill would read it as one of its own options)
+            r = subprocess.run(["pkill", "-TERM", "-f", f"user-data-dir={WINDOW_PROFILE}"], timeout=10,
+                               capture_output=True, text=True)
+            if r.returncode > 1:  # 1 = nothing to close
+                raise OSError(r.stderr.strip())
+        log.info("closed the app window")
+    except (OSError, subprocess.SubprocessError) as e:
+        log.info("couldn't close the app window: %s", e)
 
 
 SHOWING: dict = {"status": None}  # the setup page's Status while it's up (to see that it's being shown)
@@ -488,6 +522,7 @@ def open_browser(url: str, engine_port: int, check: bool = True) -> None:
                 else {"start_new_session": True}
             subprocess.Popen(window_command(exe, url), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, **flags)
+            APP_WINDOW["used"] = True
             log.info("opened an app window with %s (%s)", exe, url)
             if check:
                 threading.Thread(target=_tab_if_no_window, args=(engine_port, url), daemon=True).start()
@@ -588,6 +623,7 @@ def main() -> int:
             continue  # e.g. a new songs folder: same address, the app's page reloads by itself
         if code == 0:
             RUNNING.unlink(missing_ok=True)
+            close_app_window()  # Quit pressed (or the window was closed already: nothing to do)
             return 0
         # Crashed: say so where the window is (the app's address, or the start screen if it never
         # came up), with the end of the log; "Try again" starts it again.
