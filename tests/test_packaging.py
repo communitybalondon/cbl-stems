@@ -114,6 +114,21 @@ def test_closing_the_last_window_quits_after_a_grace_and_never_mid_job():
     assert not w.should_quit(500, busy=False)
 
 
+def test_the_newest_window_is_the_active_one():
+    from cbl_stems.server import PageWatch
+
+    w = PageWatch()
+    w.opened("tab")
+    assert w.active == "tab"
+    w.opened("window")                                   # opened later: takes over
+    assert w.active == "window"
+    w.opened("tab")                                      # the old tab reconnecting doesn't take it back
+    assert w.active == "window"
+    v = w.version
+    w.claim("tab")                                       # "Use it here"
+    assert w.active == "tab" and w.version > v
+
+
 def test_the_events_stream_counts_open_pages(home):
     """Over a real connection: a page opening /api/events counts as open until it goes away."""
     import http.client
@@ -140,7 +155,8 @@ def test_the_events_stream_counts_open_pages(home):
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
         conn.request("GET", "/api/events")
         resp = conn.getresponse()
-        assert resp.readline().startswith(b"data:")          # the first job list arrives
+        assert resp.readline() == b"event: active\n"         # which window is the active one,
+        assert resp.readline().startswith(b"data:")
         assert pages.open == 1 and pages.seen
         conn.sock.shutdown(socket.SHUT_RDWR)                   # the window closes
         conn.close()
@@ -164,5 +180,5 @@ def test_launcher_opens_an_app_window(monkeypatch, tmp_path):
     assert not launcher.wants_app_window()
     opened = []
     monkeypatch.setattr(launcher.webbrowser, "open", opened.append)
-    launcher.open_browser(8765)                          # not wanted: a normal tab
+    launcher.open_browser("http://127.0.0.1:8765/", 8765)  # not wanted: a normal tab
     assert opened == ["http://127.0.0.1:8765/"]

@@ -37,6 +37,14 @@ Section "Install"
   File "${FILES}\CBL Stems.exe"
   File "${FILES}\icon.ico"
   File /r "${FILES}\app"
+  ; Python itself, now (with progress here), so the first start has less to do. If there's no
+  ; internet right now, the first start does it instead.
+  DetailPrint "Downloading Python 3.13 for CBL Stems (about 30 MB)..."
+  System::Call 'Kernel32::SetEnvironmentVariable(t "UV_PYTHON_PREFERENCE", t "only-managed")i'
+  nsExec::ExecToLog '"$INSTDIR\uv.exe" python install 3.13'
+  Pop $0
+  StrCmp $0 "0" +2
+    DetailPrint "Couldn't download Python now; CBL Stems will do it when it first starts."
   CreateShortcut "$SMPROGRAMS\CBL Stems.lnk" "$INSTDIR\CBL Stems.exe" "" "$INSTDIR\icon.ico"
   CreateShortcut "$DESKTOP\CBL Stems.lnk" "$INSTDIR\CBL Stems.exe" "" "$INSTDIR\icon.ico"
   WriteUninstaller "$INSTDIR\Uninstall.exe"

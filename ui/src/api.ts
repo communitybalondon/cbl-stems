@@ -221,6 +221,7 @@ export const api = {
   discardUpload: (token: string) => call<{ ok: boolean }>("DELETE", `/api/models/upload/${enc(token)}`),
   settings: () => call<Settings>("GET", "/api/settings"),
   quit: (restart = false) => call<{ ok: boolean }>("POST", "/api/quit", { restart }),
+  claimPage: (page: string) => call<{ ok: boolean }>("POST", "/api/pages/claim", { page }),
   saveSettings: (changes: Partial<Settings>) => call<Settings>("PUT", "/api/settings", changes),
   separate: (slugs: string[], model_id: string, device: string | null, stems: string[] | null) =>
     call<{ added: number[] }>("POST", "/api/jobs", { slugs, model_id, device, stems }),

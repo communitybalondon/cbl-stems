@@ -31,7 +31,7 @@ import PianoRoll from "./PianoRoll";
 import { Player, computePeaks, dbToGain, type Loop } from "./player";
 import { ChordStrip, Ruler } from "./Ruler";
 import SeparateDialog, { JobProgress } from "./SeparateDialog";
-import { activeJob } from "./useJobs";
+import { activeJob, INACTIVE_EVENT } from "./useJobs";
 import Waveform, { type Grid, type View } from "./Waveform";
 import { semitoneLabel, transposeChord, transposeKey, usesFlats } from "./music";
 
@@ -438,6 +438,19 @@ function Mixdesk({ slug, run, analysis, analysing, canAnalyse, mixer, setMixer, 
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
+  }, []);
+
+  // Another window took over: stop playing here (two players at once would be confusing).
+  useEffect(() => {
+    const stop = () => {
+      const p = playerRef.current;
+      if (p?.isPlaying) {
+        p.pause();
+        setPlaying(false);
+      }
+    };
+    window.addEventListener(INACTIVE_EVENT, stop);
+    return () => window.removeEventListener(INACTIVE_EVENT, stop);
   }, []);
 
   const togglePlay = useCallback(() => {

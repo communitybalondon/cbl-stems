@@ -151,8 +151,9 @@ mkdir -p "$SUPPORT/logs"
 # A downloaded app is marked "quarantined". Once you've chosen to open it, clear the mark
 # from its own files too, so macOS doesn't ask again about the uv tool inside it.
 xattr -dr com.apple.quarantine "$APP" 2>/dev/null
-if [ ! -f "$SUPPORT/env/.cbl-stems-build" ]; then
-  osascript -e 'display notification "Setting up (first time or after an update). Your browser opens in a moment." with title "CBL Stems"' >/dev/null 2>&1 &
+if [ ! -d "$SUPPORT/env" ]; then
+  # The very first start downloads Python before any window can show: say so (closes by itself).
+  osascript -e 'display dialog "CBL Stems is getting ready for the first time.\n\nIts window opens in a minute or two and shows the rest of the set-up (5-15 minutes, depending on the internet)." buttons {"OK"} default button 1 with title "CBL Stems" giving up after 90' >/dev/null 2>&1 &
 fi
 export UV_PYTHON_PREFERENCE=only-managed
 # Start the launcher in the background and finish straight away. If this script kept running,

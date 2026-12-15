@@ -4,7 +4,7 @@ import { onLifecycle, quitApp, type Lifecycle } from "./lifecycle";
 import Library from "./Library";
 import Models from "./Models";
 import SongView from "./SongView";
-import { useJobs } from "./useJobs";
+import { PAGE_ID, useJobs } from "./useJobs";
 import Welcome from "./Welcome";
 
 // Screens, chosen by the address: #/ is the library, #/song/<slug> is a song, #/models the models.
@@ -21,7 +21,7 @@ function useRoute(): string {
 
 export default function App() {
   const route = useRoute();
-  const { jobs, connected } = useJobs();
+  const { jobs, connected, active } = useJobs();
   const [info, setInfo] = useState<EngineInfo | null>(null);
   const [infoError, setInfoError] = useState("");
 
@@ -31,6 +31,23 @@ export default function App() {
   useEffect(loadInfo, [loadInfo]);
   const [life, setLife] = useState<Lifecycle>("running");
   useEffect(() => onLifecycle(setLife), []);
+
+  if (!active && life === "running") {
+    return (
+      <div className="app stopped">
+        <div className="stopped-card">
+          <h1>CBL Stems</h1>
+          <p>CBL Stems is open in another window.</p>
+          <p className="buttons" style={{ justifyContent: "center" }}>
+            <button className="primary" onClick={() => void api.claimPage(PAGE_ID)}>
+              Use it here
+            </button>
+          </p>
+          <p className="muted small-text">You can close this one.</p>
+        </div>
+      </div>
+    );
+  }
 
   if (life !== "running") {
     return (

@@ -50,12 +50,27 @@ class PageWatch:
         self.open = 0
         self.seen = False
         self.closed_at: float | None = None
+        # One page is "active" (the newest one to open, or the one that pressed "Use it here");
+        # the others say CBL Stems is open in another window, so two players never run at once.
+        self.active: str | None = None
+        self.known: set[str] = set()
+        self.version = 0
 
-    def opened(self) -> None:
+    def opened(self, page: str = "") -> None:
         with self._lock:
             self.open += 1
             self.seen = True
             self.closed_at = None
+            if page and page not in self.known:  # a new page (not a reconnect) takes over
+                self.known.add(page)
+                self.active = page
+                self.version += 1
+
+    def claim(self, page: str) -> None:
+        with self._lock:
+            self.known.add(page)
+            self.active = page
+            self.version += 1
 
     def closed(self, now: float) -> None:
         with self._lock:
@@ -118,6 +133,10 @@ class SettingsChange(Strict):
 
 class QuitRequest(Strict):
     restart: bool = False
+
+
+class PageClaim(Strict):
+    page: str
 
 
 class ExportRequest(Strict):
@@ -464,15 +483,28 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
         """How many app windows/tabs are open (the launcher checks its window appeared)."""
         return {"open": app.state.pages.open}
 
+    @app.post("/api/pages/claim")
+    def claim_page(req: PageClaim):
+        """"Use it here": this page becomes the active one."""
+        app.state.pages.claim(req.page)
+        return {"ok": True}
+
     @app.get("/api/events")
-    async def events(request: Request):
-        """Server-Sent Events: the job list, sent whenever it changes."""
+    async def events(request: Request, page: str = ""):
+        """Server-Sent Events: the job list, sent whenever it changes, and (event "active")
+        which page is the active one."""
+        pages = app.state.pages
+
         async def stream():
             last = -1
+            last_active = -1
             idle = 0.0
-            app.state.pages.opened()
+            pages.opened(page[:64])
             try:
                 while not await request.is_disconnected():
+                    if pages.version != last_active:
+                        last_active = pages.version
+                        yield f"event: active\ndata: {json.dumps({'page': pages.active})}\n\n"
                     version = app.state.jobs.version
                     if version != last:
                         last = version
@@ -484,7 +516,7 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
                     await asyncio.sleep(0.25)
                     idle += 0.25
             finally:
-                app.state.pages.closed(time.time())
+                pages.closed(time.time())
 
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

@@ -161,7 +161,10 @@ class Status:
             ["start", "Starting CBL Stems", "todo"],
         ]
         self.lines: list[str] = []
-        self.state = "setup"   # setup, error, engine, crashed
+        self.mode = "starting"  # "setup" (first start / after an update) or "starting" (every other start)
+        self.state = "setup"    # setup, starting, engine (the app is up: go there), crashed
+        self.engine_url = ""
+        self.sent_engine = 0.0  # when the start screen was told the app is up (it moves itself there)
         self.error = ""
         self.started = time.time()
         self.retry = threading.Event()
@@ -183,7 +186,10 @@ class Status:
 
     def to_json(self) -> bytes:
         with self.lock:
-            return json.dumps({"state": self.state, "steps": self.steps, "lines": self.lines, "error": self.error,
+            if self.state == "engine" and not self.sent_engine:
+                self.sent_engine = time.time()
+            return json.dumps({"state": self.state, "mode": self.mode, "steps": self.steps, "lines": self.lines,
+                               "error": self.error, "engine_url": self.engine_url,
                                "elapsed": round(time.time() - self.started), "version": BUILD["version"]}).encode()
 
 
@@ -199,7 +205,7 @@ li.done:before{background:#3ecf8e;border-color:#3ecf8e}li.failed:before{backgrou
 pre{background:#1a1d24;border:1px solid #2a2e38;border-radius:8px;padding:10px 12px;font-size:12px;color:#aab;white-space:pre-wrap;min-height:60px}
 .err{color:#ef5b5b}button{font:inherit;background:#f5b83d;color:#111;border:0;border-radius:8px;padding:8px 16px;cursor:pointer}
 </style></head><body><main>
-<h1>CBL Stems</h1><div class="muted" id="sub">Setting up. This only happens the first time (and after an update).</div>
+<h1>CBL Stems</h1><div class="muted" id="sub">Starting…</div>
 <ol id="steps"></ol><pre id="lines"></pre><div id="err"></div>
 <p class="muted" id="foot">Keep this tab open: the app opens here when it's ready. It's fine to leave the computer meanwhile.</p>
 <script>
@@ -208,11 +214,14 @@ async function app(){try{const r=await fetch('/api/info');if(r.ok){location.repl
 async function tick(){
   let s=null;try{const r=await fetch('/setup/status');if(r.ok)s=await r.json()}catch(e){}
   if(!s){await app();return}
-  if(s.state==='engine'){await app();return}
-  $('steps').innerHTML=s.steps.map(x=>`<li class="${x[2]}">${x[1]}</li>`).join('');
-  $('lines').textContent=s.lines.join('\\n');
+  if(s.state==='engine'){if(s.engine_url)location.replace(s.engine_url);else await app();return}
   const m=Math.floor(s.elapsed/60),sec=s.elapsed%60;
+  const starting=s.mode==='starting'&&s.state!=='crashed';
+  $('steps').innerHTML=starting?'<li class="doing">Starting CBL Stems</li>':s.steps.map(x=>`<li class="${x[2]}">${x[1]}</li>`).join('');
+  $('lines').textContent=s.lines.join('\\n');$('lines').style.display=starting?'none':'';
   if(s.state==='crashed'){$('sub').textContent='CBL Stems stopped unexpectedly.';$('steps').innerHTML='';$('foot').textContent=''}
+  else if(starting){$('sub').textContent=`CBL Stems ${s.version} is starting${s.elapsed>8?` (${s.elapsed} s)`:''}.`;
+    $('foot').textContent=s.elapsed>8?'The first start after installing or updating takes longer: your computer checks the new files once.':''}
   else $('sub').textContent=`Setting up CBL Stems ${s.version}: ${m} min ${sec} s so far. This only happens the first time (and after an update).`;
   $('err').innerHTML=s.error?`<p class="err">${s.error}</p><button onclick="fetch('/setup/retry',{method:'POST'})">Try again</button>`:'';
 }
@@ -256,6 +265,7 @@ class SetupServer:
 
         ThreadingHTTPServer.allow_reuse_address = True
         self.httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
 
@@ -466,11 +476,11 @@ def _tab_if_no_window(port: int, url: str, wait: float = 40.0) -> None:
     webbrowser.open(url)
 
 
-def open_browser(port: int) -> None:
+def open_browser(url: str, engine_port: int, check: bool = True) -> None:
     """Show CBL Stems: in its own app window if Chrome/Edge is installed (and wanted), else a tab.
     The window uses its own browser profile (SUPPORT/window): your normal tabs and windows aren't
-    touched, and it remembers its size and place."""
-    url = f"http://127.0.0.1:{port}/"
+    touched, and it remembers its size and place. With check, a normal tab is opened if no page
+    has shown up 40 s later (the browser failed to start)."""
     exe = app_window_browser() if wants_app_window() else None
     if exe:
         try:
@@ -478,12 +488,22 @@ def open_browser(port: int) -> None:
                 else {"start_new_session": True}
             subprocess.Popen(window_command(exe, url), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, **flags)
-            log.info("opened an app window with %s", exe)
-            threading.Thread(target=_tab_if_no_window, args=(port, url), daemon=True).start()
+            log.info("opened an app window with %s (%s)", exe, url)
+            if check:
+                threading.Thread(target=_tab_if_no_window, args=(engine_port, url), daemon=True).start()
             return
         except OSError as e:
             log.info("couldn't open an app window (%s): using the default browser", e)
     webbrowser.open(url)
+
+
+def _stop_splash_when_done(splash: "SetupServer", status: Status) -> None:
+    """Keep the start screen up until it has been told where the app is (or a minute)."""
+    end = time.time() + 60
+    while time.time() < end and not status.sent_engine:
+        time.sleep(0.5)
+    time.sleep(3)
+    splash.stop()
 
 
 def main() -> int:
@@ -498,25 +518,28 @@ def main() -> int:
 
     lock = take_lock()
     if lock is None:
-        # Another launcher is running (setting up, or the app is open): just show it.
+        # Another launcher is running (starting, or the app is open): just show it.
         for _ in range(50):  # it writes its port as soon as it has one
             port = running_port()
             if port:
-                log.info("already running on port %s: opening the browser", port)
-                open_browser(port)
+                log.info("already running on port %s: showing it", port)
+                open_browser(f"http://127.0.0.1:{port}/", port, check=False)
                 return 0
             time.sleep(0.2)
         log.info("another launcher is running but gave no port")
         return 0
 
-    port = pick_port()
-    RUNNING.write_text(json.dumps({"port": port, "pid": os.getpid()}), encoding="utf-8")
+    # The start screen gets an address of its own, so it stays up (showing progress) the whole
+    # time the engine takes to start; then it moves itself to the app's address.
+    port = pick_port()                     # the app's address (8765 when free)
     status = Status()
-    page: SetupServer | None = None
+    status.mode = "setup" if needs_setup() else "starting"
     SHOWING["status"] = status
-    if needs_setup():
-        page = SetupServer(port, status)
-        open_browser(port)
+    splash: SetupServer | None = SetupServer(0, status)
+    RUNNING.write_text(json.dumps({"port": splash.port, "pid": os.getpid()}), encoding="utf-8")
+    open_browser(f"http://127.0.0.1:{splash.port}/", port)
+
+    if status.mode == "setup":
         while True:
             try:
                 setup(status)
@@ -535,42 +558,56 @@ def main() -> int:
                     status.steps = [[k, t, "todo"] for k, t, _ in status.steps]
                     status.started = time.time()
 
-    opened = page is not None
+    crash_page: SetupServer | None = None
     while True:
         status.step("start", "doing")
         with status.lock:
-            status.state = "engine"
-        if page:  # hand the port over to the engine; the page reloads into the app
-            page.stop()
-            page = None
+            if status.state != "engine":
+                status.state = "starting"
+        if crash_page:
+            crash_page.stop()
+            crash_page = None
         result: dict = {}
         t = threading.Thread(target=lambda: result.setdefault("code", run_engine(port)), daemon=True)
+        t0 = time.time()
         t.start()
-        if wait_until_up(port) and not opened:
-            open_browser(port)
-            opened = True
+        if wait_until_up(port):
+            log.info("engine answering after %.1f s", time.time() - t0)
+            RUNNING.write_text(json.dumps({"port": port, "pid": os.getpid()}), encoding="utf-8")
+            with status.lock:
+                status.state = "engine"
+                status.engine_url = f"http://127.0.0.1:{port}/"
+            status.step("start", "done")
+            if splash:
+                threading.Thread(target=_stop_splash_when_done, args=(splash, status), daemon=True).start()
+                splash = None
         t.join()
         code = result.get("code", 1)
         log.info("engine stopped (exit code %s)", code)
         if code == RESTART_EXIT_CODE:
-            continue  # e.g. a new songs folder: same port, the page reloads by itself
+            continue  # e.g. a new songs folder: same address, the app's page reloads by itself
         if code == 0:
             RUNNING.unlink(missing_ok=True)
             return 0
-        # Crashed: say so on the same address, with the end of the log; "Try again" restarts it.
+        # Crashed: say so where the window is (the app's address, or the start screen if it never
+        # came up), with the end of the log; "Try again" starts it again.
         with status.lock:
             status.state = "crashed"
             status.lines = log_tail(8).splitlines()
             status.error = (f"The engine stopped with error code {code}. The full log is in "
                             f"{html.escape(str(LOGS / 'engine.log'))}.")
         status.retry.clear()
-        page = SetupServer(port, status)
+        crash_page = SetupServer(port, status)
         if not status.retry.wait(timeout=30 * 60):
-            page.stop()
+            crash_page.stop()
+            if splash:
+                splash.stop()
             RUNNING.unlink(missing_ok=True)
             return code
         with status.lock:
             status.error = ""
+            status.state = "starting"
+            status.sent_engine = 0.0
 
 
 if __name__ == "__main__":
