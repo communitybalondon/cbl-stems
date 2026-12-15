@@ -117,9 +117,10 @@ export type ChordSet = { segments: ChordSegment[]; source: string; method?: stri
 
 /** The chord finders, in the order they're offered. */
 export const CHORD_ENGINES: [string, string][] = [
+  ["v1", "Original"],
+  ["v1notes", "Original + notes"],
   ["jiang", "Jiang"],
   ["btc", "BTC"],
-  ["v1", "Original (v1)"],
 ];
 
 export type Metre = {

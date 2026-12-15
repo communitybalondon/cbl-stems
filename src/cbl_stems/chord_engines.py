@@ -5,6 +5,7 @@
 - "btc":   BTC (Park et al. 2019), a trained transformer: major/minor, 6, 7ths, sus2/sus4,
   dim, aug (no slash chords).
 - "v1":    the first, untrained finder (chord shapes on the separated stems, chords.py).
+- "v1notes": the same plus the piano and bass notes (from the piano roll) as evidence.
 
 The trained models listen to the full mix (what they were trained on), mono at 22050 Hz.
 Their per-frame chord scores are smoothed with a Viterbi pass whose changes are only allowed
@@ -29,11 +30,13 @@ from .chords import FLAT_KEYS, FLAT_NAMES, SHARP_NAMES
 
 SR = 22050
 ENGINES = {
+    "v1": "Original",
+    "v1notes": "Original + notes",
     "jiang": "Jiang (large vocabulary)",
     "btc": "BTC",
-    "v1": "Original",
 }
-DEFAULT_ENGINE = "jiang"
+# The owner found Original best on his songs (Jiang won on Life is a Highway), so it's the default.
+DEFAULT_ENGINE = "v1"
 TRAINED = ("jiang", "btc")
 
 _BTC_REPO = "https://raw.githubusercontent.com/jayg996/BTC-ISMIR19/2682317be668032e6e4b269ded36adaa2ad57df0/"

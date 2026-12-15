@@ -4,10 +4,11 @@
 - BPM is a summary of the beat grid: the median, plus the range if the tempo moves.
 - The time signature is the most common number of beats between downbeats, then
   re-read as 6/8 or 12/8 when the rhythm says so (see metre_options).
-- Chords: three finders, all on the beat grid (chord_engines.py): two trained models
-  (Jiang, BTC) and the first untrained one (chords.py). All are kept under
-  "chord_sets"; "chords" is the one picked for the song ("chord_engine", Jiang unless
-  the user picks another in the song view). The cifra and chord strip use "chords".
+- Chords: four finders, all on the beat grid: the first untrained one (chords.py), the
+  same with the piano and bass notes as evidence, and two trained models (Jiang, BTC;
+  chord_engines.py). All are kept under "chord_sets"; "chords" is the one picked for the
+  song ("chord_engine", Original unless the user picks another in the song view). The
+  cifra and chord strip use "chords".
 - The key is found from the separated stems *without the drums* (a cleaner
   harmonic picture than the full mix), by comparing the song's pitch-class
   profile with major/minor key profiles. If there are no stems yet, the mix is used.
@@ -309,6 +310,8 @@ def analyse(slug: str, device_pref: str = "auto", *,
         chord_info = chord_finder.detect_for_song(
             slug, np.array(chosen["beats"]), chosen["beat_numbers"], key["name"], log=log)
     chord_sets = {"v1": {**chord_info, "engine": "v1"}}
+    chord_sets.update(note_chords(slug, chosen, key["name"], log))
+    report(0.68)
     chord_sets.update(trained_chords(mix.mean(axis=0), chosen, key["name"], device, log, should_cancel,
                                      lambda f: report(0.68 + 0.3 * f)))
     engine = chord_engines_default(chord_sets)
@@ -339,10 +342,27 @@ def analyse(slug: str, device_pref: str = "auto", *,
 def chord_engines_default(chord_sets: dict, wanted: str | None = None) -> str:
     from .chord_engines import DEFAULT_ENGINE
 
-    for engine in (wanted, DEFAULT_ENGINE, "btc", "v1"):
+    for engine in (wanted, DEFAULT_ENGINE, "v1notes", "jiang", "btc"):
         if engine and engine in chord_sets:
             return engine
     return next(iter(chord_sets))
+
+
+def note_chords(slug: str, grid: dict, key_name: str | None, log: Callable[[str], None]) -> dict:
+    """"Original + notes": the first finder with the piano and bass notes as evidence (the
+    notes are found first if needed). Left out, with a log line, if it can't be done."""
+    from . import chords as chord_finder
+
+    log("Finding the chords: Original + notes")
+    try:
+        found = chord_finder.detect_for_song(slug, np.array(grid["beats"]), grid["beat_numbers"], key_name,
+                                             log=log, use_notes=True)
+    except Exception as e:  # noqa: BLE001
+        if type(e).__name__ == "Cancelled":
+            raise
+        log(f"Couldn't use Original + notes: {e}")
+        return {}
+    return {"v1notes": {**found, "engine": "v1notes"}}
 
 
 def trained_chords(mono: np.ndarray, grid: dict, key_name: str | None, device, log: Callable[[str], None],
@@ -375,8 +395,8 @@ def find_chords(slug: str, device_pref: str = "auto", *,
                 progress: Callable[[float], None] | None = None,
                 should_cancel: Callable[[], bool] | None = None,
                 log: Callable[[str], None] = print) -> dict:
-    """Run the trained chord finders on an analysed song (its beats, bars and key as they
-    are), keeping the first finder's chords. For songs analysed before the trained finders."""
+    """Find the chords again with the newer finders (Original + notes, Jiang, BTC) on an
+    analysed song, its beats, bars and key as they are, keeping the first finder's chords."""
     from . import devices
 
     folder = library.song_dir(slug)
@@ -394,11 +414,11 @@ def find_chords(slug: str, device_pref: str = "auto", *,
     if "v1" not in sets and current.get("chords"):
         sets["v1"] = {**current["chords"], "engine": "v1"}
     grid = {"beats": current["beats"], "beat_numbers": current["beat_numbers"], "tempo": current.get("tempo") or {}}
-    sets.update(trained_chords(mono, grid, (current.get("key") or {}).get("name"), device, log, should_cancel,
-                               lambda f: report(0.05 + 0.9 * f)))
+    key_name = (current.get("key") or {}).get("name")
+    sets.update(note_chords(slug, grid, key_name, log))
+    report(0.35)
+    sets.update(trained_chords(mono, grid, key_name, device, log, should_cancel, lambda f: report(0.35 + 0.6 * f)))
     wanted = current.get("chord_engine")
-    if wanted in (None, "v1") and any(e in sets for e in ("jiang", "btc")):
-        wanted = None   # songs from before: move on to the trained finder
     current["chord_sets"] = sets
     report(1.0)
     return use_chords(slug, chord_engines_default(sets, wanted), current)

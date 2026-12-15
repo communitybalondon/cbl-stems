@@ -104,20 +104,30 @@ def _fake_find(engine, mono, beats, numbers, bpb, key, device, log=print, should
             "method": engine, "source": "full mix"}
 
 
-def test_find_chords_for_a_song_analysed_before(song, monkeypatch):
-    _analysed(song)
+def _fake_note_chords(slug, grid, key_name, log):
+    return {"v1notes": {"segments": [{"start": 0.5, "end": 3.5, "chord": "Cadd9"}], "engine": "v1notes"}}
+
+
+@pytest.fixture
+def fake_finders(monkeypatch):
     monkeypatch.setattr(ce, "find", _fake_find)
+    monkeypatch.setattr(analysis, "note_chords", _fake_note_chords)
+
+
+def test_find_chords_for_a_song_analysed_before(song, fake_finders):
+    _analysed(song)
     result = analysis.find_chords(song, "cpu", log=lambda m: None)
-    assert set(result["chord_sets"]) == {"v1", "jiang", "btc"}
-    assert result["chord_engine"] == "jiang"               # moves on from the first finder
-    assert result["chords"]["segments"][0]["chord"] == "Am7"
-    assert result["chord_sets"]["v1"]["segments"][0]["chord"] == "C"   # kept
-    on_disk = analysis.read(song)
-    assert on_disk["chord_engine"] == "jiang"
+    assert set(result["chord_sets"]) == {"v1", "v1notes", "jiang", "btc"}
+    assert result["chord_engine"] == "v1"                  # Original stays the song's chords
+    assert result["chords"]["segments"][0]["chord"] == "C"
+    assert analysis.use_chords(song, "jiang")["chords"]["segments"][0]["chord"] == "Am7"
+    analysis.find_chords(song, "cpu", log=lambda m: None)  # running it again keeps the choice
+    assert analysis.read(song)["chord_engine"] == "jiang"
 
 
 def test_a_finder_that_fails_is_left_out(song, monkeypatch):
     _analysed(song)
+    monkeypatch.setattr(analysis, "note_chords", _fake_note_chords)
 
     def flaky(engine, *a, **kw):
         if engine == "btc":
@@ -127,16 +137,15 @@ def test_a_finder_that_fails_is_left_out(song, monkeypatch):
     monkeypatch.setattr(ce, "find", flaky)
     lines = []
     result = analysis.find_chords(song, "cpu", log=lines.append)
-    assert set(result["chord_sets"]) == {"v1", "jiang"}
+    assert set(result["chord_sets"]) == {"v1", "v1notes", "jiang"}
     assert any("Couldn't use BTC" in line for line in lines)
 
 
-def test_choose_chords_endpoint_and_cifra_follows(song, monkeypatch):
+def test_choose_chords_endpoint_and_cifra_follows(song, monkeypatch, fake_finders):
     from cbl_stems import cifra
     from cbl_stems.server import create_app
 
     _analysed(song)
-    monkeypatch.setattr(ce, "find", _fake_find)
     analysis.find_chords(song, "cpu", log=lambda m: None)
     built = []
     monkeypatch.setattr(cifra, "build", lambda slug: built.append(slug))
@@ -147,7 +156,41 @@ def test_choose_chords_endpoint_and_cifra_follows(song, monkeypatch):
         assert r.json()["analysis"]["chords"]["segments"][0]["chord"] == "Am"
         assert built == [song]                               # the cifra was rebuilt with BTC's chords
         cifra.save(song, {"version": 1, "edited": True, "blocks": []})
-        assert c.put(f"/api/songs/{song}/chords", json={"engine": "v1"}).status_code == 200
+        assert c.put(f"/api/songs/{song}/chords", json={"engine": "v1notes"}).status_code == 200
         assert built == [song]                               # edited by hand: left alone
         assert c.put(f"/api/songs/{song}/chords", json={"engine": "nope"}).status_code == 400
-        assert c.get(f"/api/songs/{song}").json()["analysis_full"]["chord_engine"] == "v1"
+        assert c.get(f"/api/songs/{song}").json()["analysis_full"]["chord_engine"] == "v1notes"
+
+
+# --- Original + notes ---------------------------------------------------------------------
+def _tone(pcs, seconds, sr=22050, octave=4):
+    t = np.arange(int(seconds * sr)) / sr
+    return sum(np.sin(2 * np.pi * 440 * 2 ** ((pc - 9) / 12 + octave - 4) * t) for pc in pcs) / len(pcs)
+
+
+def test_piano_notes_settle_a_chord_the_sound_leaves_open():
+    """The sound has only B and F# (no third): the piano's D# makes it B major, and the
+    bass notes keep it on B (not F#sus4)."""
+    from cbl_stems import chords
+
+    sr = 22050
+    beats = np.arange(0, 4, 0.5)
+    numbers = [(i % 4) + 1 for i in range(len(beats))]
+    harmony = _tone([11, 6], 4.0)
+    plain = chords.detect(harmony, None, beats, numbers, "B major")
+    piano = [[0.0, 4.0, 63, 0.9], [0.0, 4.0, 59, 0.9]]       # D#4 and B3
+    bass = [[0.0, 4.0, 35, 0.9]]                            # B1
+    helped = chords.detect(harmony, None, beats, numbers, "B major", piano_notes=piano, bass_notes=bass)
+    assert helped[0]["chord"] == "B" and helped[0]["root"] == "B"
+    assert plain[0]["chord"] != "Bm"   # (the sound alone can't tell major from minor here)
+
+
+def test_original_without_notes_is_unchanged():
+    """No notes: the added-9th room isn't used, so Original stays exactly as before."""
+    from cbl_stems import chords
+
+    plain_labels, plain_rows, _ = chords._templates()
+    ninth_labels, ninth_rows, _ = chords._templates(added_ninth=True)
+    assert plain_labels == ninth_labels and not np.allclose(plain_rows, ninth_rows)
+    i = plain_labels.index((0, ""))
+    assert plain_rows[i][2] == 0.0          # C major: no D in the shape

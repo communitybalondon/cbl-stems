@@ -1172,7 +1172,8 @@ function ChordsFrom({
   const [error, setError] = useState("");
   const sets = analysis.chord_sets ?? {};
   const available = CHORD_ENGINES.filter(([id]) => sets[id]);
-  const hasTrained = available.some(([id]) => id !== "v1");
+  // Finders this song hasn't had yet (analysed before they existed, or one failed): offer to run them.
+  const missing = CHORD_ENGINES.filter(([id]) => id !== "v1" && !sets[id]);
   if (busy) return <span className="muted small-text">Finding chords with the trained models…</span>;
   const current = analysis.chord_engine ?? "v1";
   return (
@@ -1188,7 +1189,7 @@ function ChordsFrom({
               .then(onChanged)
               .catch((err) => setError(String(err.message ?? err)));
           }}
-          title="Which chord finder to use. Jiang: trained model, most chord types (sus, 7ths, 9ths, slash chords). BTC: trained model, no slash chords. Original: the first finder. The chord strip and the cifra follow (a cifra edited by hand keeps its chords until you press Rebuild)."
+          title="Which chord finder to use. Original: chord shapes on the separated stems. Original + notes: the same, helped by the piano and bass notes. Jiang: trained model, most chord types (sus, 7ths, 9ths, slash chords). BTC: trained model, no slash chords. The chord strip and the cifra follow (a cifra edited by hand keeps its chords until you press Rebuild)."
         >
           {available.map(([id, label]) => (
             <option key={id} value={id}>
@@ -1197,14 +1198,14 @@ function ChordsFrom({
           ))}
         </select>
       )}
-      {!hasTrained && (
+      {missing.length > 0 && (
         <button
           className="small"
           disabled={!canRun}
           onClick={() => api.findChords(slug).catch((err) => setError(String(err.message ?? err)))}
-          title="Find the chords with the two trained chord models (Jiang and BTC). Downloads them the first time (about 40 MB). Beats, key and stems stay as they are."
+          title={`Find the chords with ${missing.map(([, l]) => l).join(", ")}. Original + notes finds the piano and bass notes first if needed; the trained models download the first time (about 40 MB). Beats, key and stems stay as they are.`}
         >
-          Try the new chord finders
+          {missing.length > 1 ? "Try the other chord finders" : `Add ${missing[0][1]}`}
         </button>
       )}
       {error && <span className="error small-text">{error}</span>}
