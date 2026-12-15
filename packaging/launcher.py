@@ -165,6 +165,7 @@ class Status:
         self.error = ""
         self.started = time.time()
         self.retry = threading.Event()
+        self.last_poll = 0.0  # when the setup page last asked for news (so we know it's showing)
 
     def step(self, key: str, state: str) -> None:
         with self.lock:
@@ -239,6 +240,7 @@ class SetupServer:
 
             def do_GET(self):
                 if self.path.startswith("/setup/status"):
+                    status_ref.last_poll = time.time()
                     self._send(200, status_ref.to_json(), "application/json")
                 elif self.path.startswith("/api/"):
                     self._send(503, b"{}", "application/json")  # the engine isn't up yet
@@ -400,8 +402,88 @@ def log_tail(n: int = 25) -> str:
         return ""
 
 
+def app_window_browser() -> str | None:
+    """A Chromium browser that can open a page as an app window (no tabs, no address bar):
+    Chrome first (what CBL Stems is tested in), then Edge (on every Windows PC), Brave, Chromium."""
+    home = Path.home()
+    if MAC:
+        names = ["Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"]
+        for base in (Path("/Applications"), home / "Applications"):
+            for n in names:
+                exe = base / f"{n}.app" / "Contents" / "MacOS" / n
+                if exe.is_file():
+                    return str(exe)
+        return None
+    if WINDOWS:
+        roots = [os.environ.get(v) for v in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
+        rels = [r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe",
+                r"BraveSoftware\Brave-Browser\Application\brave.exe"]
+        for rel in rels:
+            for root in roots:
+                if root and (Path(root) / rel).is_file():
+                    return str(Path(root) / rel)
+        return None
+    for n in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"):
+        if shutil.which(n):
+            return shutil.which(n)
+    return None
+
+
+def wants_app_window() -> bool:
+    try:
+        return json.loads(SETTINGS.read_text(encoding="utf-8")).get("app_window", True) is not False
+    except (OSError, ValueError):
+        return True
+
+
+def window_command(exe: str, url: str) -> list[str]:
+    return [exe, f"--app={url}", f"--user-data-dir={SUPPORT / 'window'}", "--no-first-run",
+            "--no-default-browser-check", "--window-size=1440,920", "--class=CBLStems"]
+
+
+SHOWING: dict = {"status": None}  # the setup page's Status while it's up (to see that it's being shown)
+
+
+def _page_showing(port: int) -> bool:
+    status = SHOWING["status"]
+    if status is not None and time.time() - status.last_poll < 3:
+        return True
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/pages", timeout=1) as r:
+            return json.loads(r.read()).get("open", 0) > 0
+    except Exception:
+        return False
+
+
+def _tab_if_no_window(port: int, url: str, wait: float = 40.0) -> None:
+    """If the app window didn't appear (browser failed to start), use a normal tab instead."""
+    end = time.time() + wait
+    while time.time() < end:
+        if _page_showing(port):
+            return
+        time.sleep(0.5)
+    log.info("the app window didn't appear: opening a browser tab instead")
+    webbrowser.open(url)
+
+
 def open_browser(port: int) -> None:
-    webbrowser.open(f"http://127.0.0.1:{port}/")
+    """Show CBL Stems: in its own app window if Chrome/Edge is installed (and wanted), else a tab.
+    The window uses its own browser profile (SUPPORT/window): your normal tabs and windows aren't
+    touched, and it remembers its size and place."""
+    url = f"http://127.0.0.1:{port}/"
+    exe = app_window_browser() if wants_app_window() else None
+    if exe:
+        try:
+            flags = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS \
+                else {"start_new_session": True}
+            subprocess.Popen(window_command(exe, url), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, **flags)
+            log.info("opened an app window with %s", exe)
+            threading.Thread(target=_tab_if_no_window, args=(port, url), daemon=True).start()
+            return
+        except OSError as e:
+            log.info("couldn't open an app window (%s): using the default browser", e)
+    webbrowser.open(url)
 
 
 def main() -> int:
@@ -431,6 +513,7 @@ def main() -> int:
     RUNNING.write_text(json.dumps({"port": port, "pid": os.getpid()}), encoding="utf-8")
     status = Status()
     page: SetupServer | None = None
+    SHOWING["status"] = status
     if needs_setup():
         page = SetupServer(port, status)
         open_browser(port)

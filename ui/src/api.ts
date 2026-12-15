@@ -45,7 +45,7 @@ export type UploadedFile = {
   stems?: string[];
   url?: string;
 };
-export type Settings = { device: string; library: string; welcome_done: boolean };
+export type Settings = { device: string; library: string; welcome_done: boolean; app_window: boolean };
 
 export type EngineInfo = {
   version: string;

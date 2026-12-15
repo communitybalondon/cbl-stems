@@ -20,6 +20,7 @@ export async function quitApp(restart = false) {
   if (!restart) {
     await sleep(1200);
     listener("stopped");
+    window.close(); // closes CBL Stems' own window; a normal browser tab stays (and says it has stopped)
     return;
   }
   // Restarting: wait until the engine answers again, then reload the page.

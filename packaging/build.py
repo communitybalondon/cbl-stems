@@ -194,8 +194,9 @@ MAC_README = """CBL Stems {version} for Mac (Apple Silicon: M1 or newer)
 3. Your browser opens and CBL Stems sets itself up (5-15 minutes the first time: it
    downloads Python and the audio packages, about 1 GB). Then the Welcome page guides you.
 
-Songs are kept in Documents/CBL Stems. To stop CBL Stems, press Quit at the top of the
-library (closing the browser tab leaves it running). To open it again, open the app.
+CBL Stems opens in its own window if Google Chrome (or Edge/Brave) is installed, otherwise
+in your browser. Songs are kept in Documents/CBL Stems. To stop CBL Stems, close its window
+(or press Quit); a separation that's still running finishes first. To open it again, open the app.
 
 To update: replace the app in Applications with the new one. Your songs and models stay.
 """

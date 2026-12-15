@@ -149,8 +149,8 @@ export default function Welcome({ info, jobs, onInfoChanged }: { info: EngineInf
             each instrument plays, also as MIDI).
           </li>
           <li>
-            <strong>To stop CBL Stems</strong>, press <em>Quit</em> at the top of the library. Closing the browser tab leaves it
-            running. To open it again, open the app.
+            <strong>To stop CBL Stems</strong>, close its window (or press <em>Quit</em> at the top of the library). If a
+            separation is still running, it finishes first. To open it again, open the app.
           </li>
         </ul>
       </section>

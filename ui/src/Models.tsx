@@ -121,6 +121,16 @@ export default function Models({ info, jobs, onInfoChanged }: Props) {
             <SongsFolder info={info} onSaved={onInfoChanged} />
           </div>
         )}
+        {info?.packaged && (
+          <label className="check-line">
+            <input
+              type="checkbox"
+              checked={info.settings.app_window}
+              onChange={(e) => void act(() => api.saveSettings({ app_window: e.target.checked }))}
+            />
+            Open in its own window (uses Chrome or Edge if installed; otherwise a browser tab). Used from the next start.
+          </label>
+        )}
       </section>
 
       {!list && !error && <p className="muted">Reading the models…</p>}

@@ -18,7 +18,7 @@ VIAddVersionKey "LegalCopyright" "CBL (non-commercial church use)"
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
 !define MUI_WELCOMEPAGE_TITLE "CBL Stems ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "Splits songs into vocals, bass, drums, guitar, piano and other on this computer, for practice and preparing songs.$\r$\n$\r$\nThe first start sets things up: it downloads Python and the audio packages (about 2.5 GB with an NVIDIA graphics card, 300 MB without), which takes 5-15 minutes. Your browser shows the progress.$\r$\n$\r$\nUpdating? Press Quit in CBL Stems first. Your songs and models are kept."
+!define MUI_WELCOMEPAGE_TEXT "Splits songs into vocals, bass, drums, guitar, piano and other on this computer, for practice and preparing songs.$\r$\n$\r$\nThe first start sets things up: it downloads Python and the audio packages (about 2.5 GB with an NVIDIA graphics card, 300 MB without), which takes 5-15 minutes. Its window shows the progress.$\r$\n$\r$\nUpdating? Press Quit in CBL Stems first. Your songs and models are kept."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\CBL Stems.exe"

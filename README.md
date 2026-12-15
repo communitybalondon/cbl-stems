@@ -20,7 +20,7 @@ Ask Reyffer for the file for your computer. Nothing to type; the first start dow
 2. Next, then Finish (with "Start CBL Stems now" ticked). No administrator rights needed.
 3. The first start downloads about 2.5 GB with an NVIDIA graphics card, 300 MB without (then separating runs on the processor: slower, but it works).
 
-**Using it:** songs are kept in `Documents/CBL Stems` (changeable on the Models screen). To stop CBL Stems press **Quit** at the top of the library: closing the browser tab leaves it running. To open it again, open the app (it just brings the browser back if it's already running).
+**Using it:** CBL Stems opens in its own window (an app window from Chrome or Edge; Edge is on every Windows PC; a Mac without Chrome gets a normal browser tab). Songs are kept in `Documents/CBL Stems` (changeable on the Models screen). **To stop it, close its window** (or press **Quit**): it stops 10 seconds later, or when a running separation has finished. To open it again, open the app; if it's already running, that just brings the window back. Prefer a browser tab? Untick *Open in its own window* on the Models screen.
 
 **Updating:** Mac: replace the app in Applications with the new one. Windows: Quit CBL Stems, run the new installer. Songs and models are kept. The first start after an update takes a few seconds longer.
 

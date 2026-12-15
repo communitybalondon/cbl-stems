@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import webbrowser
 from pathlib import Path
 
@@ -32,6 +33,40 @@ from .jobs import JobManager
 WEB_DIR = Path(__file__).parent / "web"     # the built browser app (committed to git)
 DEFAULT_PORT = 8765
 RESTART_EXIT_CODE = 3  # the packaged app's launcher starts the engine again on this
+
+
+class PageWatch:
+    """Counts the app's open windows/tabs (each keeps /api/events open).
+
+    In the packaged app, closing the last one quits CBL Stems: after GRACE seconds
+    (so reloading a page doesn't count), and only once no job is queued or running
+    (closing the window never cuts a separation short). Nothing happens before the
+    first page has opened, so a slow browser start can't stop it."""
+
+    GRACE = 10.0
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.open = 0
+        self.seen = False
+        self.closed_at: float | None = None
+
+    def opened(self) -> None:
+        with self._lock:
+            self.open += 1
+            self.seen = True
+            self.closed_at = None
+
+    def closed(self, now: float) -> None:
+        with self._lock:
+            self.open = max(0, self.open - 1)
+            if self.open == 0:
+                self.closed_at = now
+
+    def should_quit(self, now: float, busy: bool) -> bool:
+        with self._lock:
+            return (self.seen and self.open == 0 and self.closed_at is not None and not busy
+                    and now - self.closed_at >= self.GRACE)
 
 
 class Strict(BaseModel):
@@ -78,6 +113,7 @@ class SettingsChange(Strict):
     device: str | None = None
     library: str | None = None        # packaged app: songs folder, used after a restart
     welcome_done: bool | None = None
+    app_window: bool | None = None    # packaged app: its own window (used from the next start)
 
 
 class QuitRequest(Strict):
@@ -145,6 +181,7 @@ def _not_found(e: Exception) -> HTTPException:
 def create_app(jobs: JobManager | None = None) -> FastAPI:
     app = FastAPI(title="CBL Stems", version=__version__)
     app.state.jobs = jobs or JobManager()
+    app.state.pages = PageWatch()
     started_fingerprint = code_fingerprint()
     cache: dict = {}
 
@@ -422,23 +459,32 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
     def cancel_job(job_id: int):
         return {"cancelled": app.state.jobs.cancel(job_id)}
 
+    @app.get("/api/pages")
+    def open_pages():
+        """How many app windows/tabs are open (the launcher checks its window appeared)."""
+        return {"open": app.state.pages.open}
+
     @app.get("/api/events")
     async def events(request: Request):
         """Server-Sent Events: the job list, sent whenever it changes."""
         async def stream():
             last = -1
             idle = 0.0
-            while not await request.is_disconnected():
-                version = app.state.jobs.version
-                if version != last:
-                    last = version
-                    idle = 0.0
-                    yield f"data: {json.dumps(app.state.jobs.snapshot())}\n\n"
-                elif idle >= 15:
-                    idle = 0.0
-                    yield ": keep-alive\n\n"
-                await asyncio.sleep(0.25)
-                idle += 0.25
+            app.state.pages.opened()
+            try:
+                while not await request.is_disconnected():
+                    version = app.state.jobs.version
+                    if version != last:
+                        last = version
+                        idle = 0.0
+                        yield f"data: {json.dumps(app.state.jobs.snapshot())}\n\n"
+                    elif idle >= 15:
+                        idle = 0.0
+                        yield ": keep-alive\n\n"
+                    await asyncio.sleep(0.25)
+                    idle += 0.25
+            finally:
+                app.state.pages.closed(time.time())
 
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -685,5 +731,15 @@ def run(port: int = DEFAULT_PORT, open_browser: bool = True) -> int:
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning",
                                            timeout_graceful_shutdown=2))
     app.state.uvicorn_server = server
+    if paths.packaged():
+        def watch() -> None:  # closing the last window quits (see PageWatch)
+            while not server.should_exit:
+                time.sleep(1)
+                busy = any(j["state"] in ("queued", "running") for j in app.state.jobs.snapshot())
+                if app.state.pages.should_quit(time.time(), busy):
+                    print("The last window was closed: stopping.", flush=True)
+                    server.should_exit = True
+
+        threading.Thread(target=watch, name="cbl-stems-pagewatch", daemon=True).start()
     server.run()
     return app.state.exit_code

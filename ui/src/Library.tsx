@@ -119,7 +119,7 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
           Models
         </a>
         {info?.packaged && (
-          <button className="small" onClick={() => quitApp()} title="Stop CBL Stems (closing the tab leaves it running)">
+          <button className="small" onClick={() => quitApp()} title="Stop CBL Stems (closing its window does too)">
             Quit
           </button>
         )}

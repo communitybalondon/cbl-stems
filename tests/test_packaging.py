@@ -95,3 +95,74 @@ def test_build_checks_the_lock(monkeypatch, tmp_path):
         build.check_lock()
     (tmp_path / "uv.lock").write_text(lock.replace("},\n]", '},\n    { name = "new-thing", specifier = ">=1" },\n]'))
     build.check_lock()
+
+
+def test_closing_the_last_window_quits_after_a_grace_and_never_mid_job():
+    from cbl_stems.server import PageWatch
+
+    w = PageWatch()
+    assert not w.should_quit(100, busy=False)            # no window has opened yet: keep waiting
+    w.opened()
+    w.opened()
+    w.closed(100)
+    assert not w.should_quit(200, busy=False)            # one window still open
+    w.closed(100)
+    assert not w.should_quit(105, busy=False)            # within the grace (a reload reconnects)
+    assert w.should_quit(111, busy=False)
+    assert not w.should_quit(111, busy=True)             # a separation is running: let it finish
+    w.opened()                                           # reopened in time: stay
+    assert not w.should_quit(500, busy=False)
+
+
+def test_the_events_stream_counts_open_pages(home):
+    """Over a real connection: a page opening /api/events counts as open until it goes away."""
+    import http.client
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+
+    from cbl_stems.server import create_app
+
+    app = create_app(JobManager(run_fn=lambda *a: ""))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    threading.Thread(target=server.run, daemon=True).start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.05)
+    pages = app.state.pages
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/api/events")
+        resp = conn.getresponse()
+        assert resp.readline().startswith(b"data:")          # the first job list arrives
+        assert pages.open == 1 and pages.seen
+        conn.sock.shutdown(socket.SHUT_RDWR)                   # the window closes
+        conn.close()
+        for _ in range(60):
+            if pages.open == 0:
+                break
+            time.sleep(0.05)
+        assert pages.open == 0 and pages.closed_at is not None
+    finally:
+        server.should_exit = True
+
+
+def test_launcher_opens_an_app_window(monkeypatch, tmp_path):
+    monkeypatch.setenv("CBL_STEMS_SUPPORT", str(tmp_path / "support"))
+    launcher = load("cbl_launcher2", "packaging/launcher.py")
+    cmd = launcher.window_command("/x/chrome", "http://127.0.0.1:8765/")
+    assert cmd[1] == "--app=http://127.0.0.1:8765/" and any(c.startswith("--user-data-dir=") for c in cmd)
+    launcher.SUPPORT.mkdir(parents=True)
+    assert launcher.wants_app_window()                   # the default
+    launcher.SETTINGS.write_text('{"app_window": false}')
+    assert not launcher.wants_app_window()
+    opened = []
+    monkeypatch.setattr(launcher.webbrowser, "open", opened.append)
+    launcher.open_browser(8765)                          # not wanted: a normal tab
+    assert opened == ["http://127.0.0.1:8765/"]
