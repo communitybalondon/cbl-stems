@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
-import { stemColour, formatTime, type Job } from "./api";
-import { usesFlats } from "./music";
+import { stemColour, formatTime, type ChordSegment, type Job } from "./api";
+import { chordFromNotes, usesFlats, type NamedChord } from "./music";
+import { ChordStrip } from "./Ruler";
 import { JobProgress } from "./SeparateDialog";
 import { useSize, type View } from "./Waveform";
 
 type NoteFile = { stem: string; run: string; start: number; notes: [number, number, number, number][] };
 type Grid = { beats: number[]; downbeats: number[]; numbers: number[] };
 
-const KEYS_WIDTH = 56; // px: the keyboard, at the right edge of the left column
-const LABEL_W = 30; // px: octave names (C2, C3...) to the left of the keys, readable at any zoom
+const KEYS_WIDTH = 92; // px: the keyboard, at the right edge of the left column
+const BLACK_W = 0.6; // black keys: this share of the keyboard's width (white keys run the full width)
+const LABEL_W = 34; // px: octave names (C2, C3...) to the left of the keys, readable at any zoom
+const GOLD = "#f5b942"; // the chord being looked at (inspector)
 const ROW_MIN = 3; // px per semitone (vertical zoom range)
 const ROW_MAX = 30;
 const PANEL_MIN = 120; // px: height of the scrolling area (drag its bottom edge)
@@ -44,6 +47,7 @@ type Props = {
   duration: number;
   position: number; // what you hear (run time)
   grid: Grid | null;
+  chords?: ChordSegment[]; // the chord strip's chords (run time, as shown after a key change)
   keyName: string | null; // as shown (after key change)
   transpose: number;
   controlsWidth: number;
@@ -53,7 +57,7 @@ type Props = {
 
 // The piano roll: the notes of one or two stems, on the same time axis as the lanes above.
 export default function PianoRoll(props: Props) {
-  const { slug, jobs, stems, view, position, grid, keyName, transpose, controlsWidth, onSeek, onTimeWheel } = props;
+  const { slug, jobs, stems, view, position, grid, chords, keyName, transpose, controlsWidth, onSeek, onTimeWheel } = props;
   const pitched = stems.filter((s) => s !== "drums");
   const [available, setAvailable] = useState<string[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
@@ -64,6 +68,9 @@ export default function PianoRoll(props: Props) {
   const [panelH, setPanelH] = useState(saved.panelH);
   const [info, setInfo] = useState("");
   const [error, setError] = useState("");
+  // The chord inspector: a stretch of time (a chord of the chord strip, or a beat) whose notes
+  // are outlined on the roll, lit on the keyboard and named.
+  const [inspect, setInspect] = useState<{ start: number; end: number; label: string | null } | null>(null);
 
   const load = useCallback(() => {
     fetch(`/api/songs/${encodeURIComponent(slug)}/notes`)
@@ -171,6 +178,68 @@ export default function PianoRoll(props: Props) {
     return { tonic: PC[tonic], pcs: new Set((mode === "minor" ? MINOR : MAJOR).map((i) => (PC[tonic] + i) % 12)) };
   }, [keyName]);
 
+  // What the inspected stretch holds: the notes, the note names (weighted by how long and
+  // how loud they sound in it) and the chord they make.
+  const inspected = useMemo(() => {
+    if (!inspect) return null;
+    const { start, end } = inspect;
+    const len = Math.max(0.05, end - start);
+    const weights = new Array(12).fill(0);
+    const bassWeights = new Array(12).fill(0);
+    const found: { s: number; e: number; pitch: number }[] = [];
+    let lowest: number | null = null;
+    for (const l of layers) {
+      for (const [s, e, p, v] of l.notes) {
+        const overlap = Math.min(e, end) - Math.max(s, start);
+        if (overlap <= 0.03) continue;
+        const pitch = p + transpose;
+        const pc = ((pitch % 12) + 12) % 12;
+        const w = (overlap / len) * (0.5 + 0.5 * v);
+        weights[pc] += w;
+        if (l.stem === "bass") bassWeights[pc] += w;
+        found.push({ s, e, pitch });
+        if (overlap >= 0.2 * Math.min(len, e - s) && (lowest === null || pitch < lowest)) lowest = pitch;
+      }
+    }
+    // The five strongest note names, each at least 30% of the strongest: passing notes and
+    // the clutter of note-finding left out (tuned on Falai: same root as the chord strip on
+    // 31 of 40 chords, against 24 keeping everything above 12%).
+    const top = Math.max(...weights);
+    const strongest = [...weights.keys()].sort((i, j) => weights[j] - weights[i]).slice(0, 5);
+    const kept = weights.map((w, pc) => (strongest.includes(pc) && w > 0 && w >= 0.3 * top ? w : 0));
+    // The bass line says most about the root (it was right on every chord checked); without
+    // the bass stem, the lowest note says a bit.
+    const bassTop = Math.max(...bassWeights);
+    const fromBassStem = bassTop > 0;
+    let bassPc = fromBassStem ? bassWeights.indexOf(bassTop) : lowest !== null ? ((lowest % 12) + 12) % 12 : null;
+    if (bassPc !== null && !kept[bassPc]) bassPc = null;
+    const named: NamedChord | null = chordFromNotes(kept, bassPc, flats, fromBassStem ? 0.3 : 0.15);
+    const notes = found.filter((n) => kept[((n.pitch % 12) + 12) % 12] > 0);
+    return { notes, pitches: new Set(notes.map((n) => n.pitch)), named };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inspect, layers.map((l) => l.stem + l.notes.length).join(), transpose, flats]);
+
+  /** The stretch to look at around time t: its chord in the chord strip, else its beat. */
+  function inspectAt(t: number) {
+    const seg = chords?.find((c) => c.chord !== "N" && c.start <= t && t < c.end);
+    if (seg) return setInspect({ start: seg.start, end: seg.end, label: seg.chord });
+    if (grid && grid.beats.length > 1) {
+      let i = -1;
+      for (let k = 0; k < grid.beats.length && grid.beats[k] <= t; k++) i = k;
+      if (i >= 0) {
+        const end = grid.beats[i + 1] ?? grid.beats[i] + (grid.beats[i] - grid.beats[i - 1]);
+        return setInspect({ start: grid.beats[i], end, label: null });
+      }
+    }
+    setInspect({ start: t - 0.25, end: t + 0.25, label: null });
+  }
+  useEffect(() => {
+    if (!inspect) return;
+    const fn = (e: KeyboardEvent) => e.key === "Escape" && setInspect(null);
+    window.addEventListener("keydown", fn);
+    return () => window.removeEventListener("keydown", fn);
+  }, [inspect]);
+
   const rollBox = useRef<HTMLDivElement>(null);
   const size = useSize(rollBox);
   const staticCanvas = useRef<HTMLCanvasElement>(null);
@@ -196,7 +265,11 @@ export default function PianoRoll(props: Props) {
       g.fillStyle = fill;
       g.fillRect(0, yOf(p), size.w, rowPx);
       if (pc === 0) {
-        g.fillStyle = "rgba(255,255,255,0.08)";
+        // the line between B and C: one per octave, as on the keyboard
+        g.fillStyle = "rgba(255,255,255,0.16)";
+        g.fillRect(0, yOf(p) + rowPx - 1, size.w, 1);
+      } else if (pc === 5) {
+        g.fillStyle = "rgba(255,255,255,0.05)"; // between E and F (no black key there)
         g.fillRect(0, yOf(p) + rowPx - 1, size.w, 1);
       }
     }
@@ -254,6 +327,21 @@ export default function PianoRoll(props: Props) {
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, size.w, height);
     const xOf = (t: number) => ((t - view.start) / span) * size.w;
+    if (inspect && inspected) {
+      const a = xOf(inspect.start);
+      const b = xOf(inspect.end);
+      g.fillStyle = "rgba(245,185,66,0.07)";
+      g.fillRect(a, 0, b - a, height);
+      g.fillStyle = "rgba(245,185,66,0.6)";
+      g.fillRect(Math.round(a), 0, 1, height);
+      g.fillRect(Math.round(b), 0, 1, height);
+      g.strokeStyle = GOLD;
+      g.lineWidth = 1.5;
+      for (const n of inspected.notes) {
+        const x = xOf(n.s);
+        g.strokeRect(x + 0.75, yOf(n.pitch) + 0.75, Math.max(2, xOf(n.e) - x - 1.5), rowPx - 1.5);
+      }
+    }
     for (const n of sounding) {
       g.fillStyle = "rgba(255,255,255,0.85)";
       g.fillRect(xOf(n.s), yOf(n.pitch) + 1, Math.max(2, xOf(n.e) - xOf(n.s) - 1), rowPx - 2);
@@ -274,22 +362,57 @@ export default function PianoRoll(props: Props) {
     kg.setTransform(dpr, 0, 0, dpr, 0, 0);
     kg.clearRect(0, 0, KW, height);
     const lit = new Map(sounding.map((n) => [n.pitch, n.stem]));
+    const keyColour = (p: number, normal: string) => {
+      const on = lit.get(p);
+      if (on) return stemColour(on);
+      if (inspected?.pitches.has(p)) return GOLD;
+      return normal;
+    };
+    const isBlack = (p: number) => BLACK.has(((p % 12) + 12) % 12);
+    // White keys, drawn like a real piano: each runs the full width and reaches halfway into
+    // the black keys' rows next to it (E-F and B-C meet at a row edge: no black key between).
+    for (let p = lo; p <= hi; p++) {
+      if (isBlack(p)) continue;
+      const top = isBlack(p + 1) ? yOf(p + 1) + rowPx / 2 : yOf(p);
+      const bottom = isBlack(p - 1) ? yOf(p - 1) + rowPx / 2 : yOf(p) + rowPx;
+      const y0 = Math.max(0, top);
+      const y1 = Math.min(height, bottom);
+      kg.fillStyle = keyColour(p, "#e3e5ea");
+      kg.fillRect(LABEL_W, y0, KEYS_WIDTH, y1 - y0);
+      kg.fillStyle = "#8d929c"; // the gap to the key below
+      kg.fillRect(LABEL_W, Math.round(y1) - 1, KEYS_WIDTH, 1);
+    }
+    // Black keys on top: shorter, so they stop well before the roll.
+    for (let p = lo; p <= hi; p++) {
+      if (!isBlack(p)) continue;
+      const y = yOf(p);
+      kg.fillStyle = keyColour(p, "#16181c");
+      kg.fillRect(LABEL_W, y + 0.5, KEYS_WIDTH * BLACK_W, Math.max(1, rowPx - 1));
+      if (!lit.get(p) && !inspected?.pitches.has(p) && rowPx >= 6) {
+        kg.fillStyle = "rgba(255,255,255,0.12)"; // a little shine, so the key reads as raised
+        kg.fillRect(LABEL_W + KEYS_WIDTH * BLACK_W - 3, y + 1.5, 2, Math.max(1, rowPx - 3));
+      }
+    }
     kg.font = "10px -apple-system, sans-serif";
     kg.textBaseline = "middle";
-    kg.textAlign = "right";
     for (let p = lo; p <= hi; p++) {
       const pc = ((p % 12) + 12) % 12;
       const y = yOf(p);
-      const on = lit.get(p);
-      kg.fillStyle = on ? stemColour(on) : BLACK.has(pc) ? "#1b1d22" : "#d9dce3";
-      kg.fillRect(LABEL_W, y + 0.5, BLACK.has(pc) ? KEYS_WIDTH * 0.62 : KEYS_WIDTH, Math.max(1, rowPx - 1));
+      const named = lit.get(p) || inspected?.pitches.has(p);
       if (pc === 0) {
+        kg.textAlign = "right";
         kg.fillStyle = "#8a8f9a";
         kg.fillText(noteName(p, flats), LABEL_W - 5, clamp(y + rowPx / 2, 6, height - 6));
       }
+      // the name on a lit key (when the rows are tall enough to read it)
+      if (named && rowPx >= 9) {
+        kg.textAlign = "right";
+        kg.fillStyle = "#111";
+        kg.fillText(noteName(p, flats), LABEL_W + KEYS_WIDTH - 4, y + rowPx / 2);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sounding, position, size.w, height, view.start, span, lo, hi, rowPx, flats]);
+  }, [sounding, position, size.w, height, view.start, span, lo, hi, rowPx, flats, inspect, inspected]);
 
   // Wheel over the roll: same as over the lanes (pinch/Cmd+scroll zooms, sideways scroll moves).
   useEffect(() => {
@@ -337,10 +460,13 @@ export default function PianoRoll(props: Props) {
     window.addEventListener("mouseup", up);
   }
 
+  // A click on the roll looks at the chord there (its notes outlined and lit, and named),
+  // and moves the playhead; on a note it also says which note it is.
   function onClick(e: ReactMouseEvent<HTMLDivElement>) {
     const r = e.currentTarget.getBoundingClientRect();
     const t = view.start + ((e.clientX - r.left) / r.width) * span;
     const pitch = hi - Math.floor((e.clientY - r.top) / rowPx);
+    inspectAt(t);
     // a note under the mouse? (newest layer first)
     for (const l of [...layers].reverse()) {
       const hit = l.notes.find(([s, en, p]) => p + transpose === pitch && s - 0.02 <= t && t <= en + 0.02);
@@ -401,6 +527,34 @@ export default function PianoRoll(props: Props) {
             </button>
           ))}
           <div className="spacer" />
+          {inspect && inspected && (
+            <span className="pr-chord" title="The notes of the shown stems in the marked stretch (Esc to close)">
+              {inspect.label && (
+                <>
+                  <span className="muted">Chord strip</span> <strong>{inspect.label}</strong>
+                  <span className="muted"> · </span>
+                </>
+              )}
+              <span className="muted">Notes</span>{" "}
+              {inspected.named ? (
+                <>
+                  <strong className="gold">{inspected.named.name}</strong>{" "}
+                  <span className="muted">({inspected.named.tones.join(" ")})</span>
+                  {inspected.named.extras.length > 0 && (
+                    <span className="muted small-text" title="Also played, not in that chord shape">
+                      {" "}
+                      + {inspected.named.extras.join(" ")}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="muted">none in the shown stems</span>
+              )}
+              <button className="zb" title="Close (Esc)" onClick={() => setInspect(null)}>
+                ✕
+              </button>
+            </span>
+          )}
           {info && <span className="pr-info">{info}</span>}
           {missing.length > 0 && !job && (
             <button className={available.length ? "small" : "small primary"} onClick={() => findNotes(missing)}>
@@ -432,6 +586,23 @@ export default function PianoRoll(props: Props) {
           Find the notes each stem plays, to learn parts. Bass and vocals are shown one note at a time; piano, guitar and other
           with their chords. Takes a few seconds per stem.
         </p>
+      )}
+      {layers.length > 0 && chords && chords.length > 0 && (
+        <div className="pr-chords" style={{ gridTemplateColumns: `${controlsWidth}px 1fr` }}>
+          <div className="pr-chords-label muted small-text">
+            Chords · click one to see its notes{chosen.includes("bass") ? "" : " (add bass for the root)"}
+          </div>
+          <ChordStrip
+            segments={chords}
+            view={view}
+            position={position}
+            selected={inspect}
+            onSeek={(t) => {
+              inspectAt(t + 0.001);
+              onSeek(t);
+            }}
+          />
+        </div>
       )}
       {/* always in the page (hidden while empty), so its width is measured from the start */}
       {(

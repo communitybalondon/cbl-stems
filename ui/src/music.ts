@@ -47,3 +47,62 @@ export function transposeChord(chord: string, semitones: number, flats: boolean)
 export function semitoneLabel(n: number): string {
   return n > 0 ? `+${n}` : n < 0 ? `−${Math.abs(n)}` : "0";
 }
+
+// --- naming a chord from the notes that sound (piano roll's chord inspector) --------------
+const SHAPES: [string, number[]][] = [
+  ["", [0, 4, 7]],
+  ["m", [0, 3, 7]],
+  ["5", [0, 7]],
+  ["7", [0, 4, 7, 10]],
+  ["maj7", [0, 4, 7, 11]],
+  ["m7", [0, 3, 7, 10]],
+  ["6", [0, 4, 7, 9]],
+  ["m6", [0, 3, 7, 9]],
+  ["sus2", [0, 2, 7]],
+  ["sus4", [0, 5, 7]],
+  ["7sus4", [0, 5, 7, 10]],
+  ["add9", [0, 2, 4, 7]],
+  ["madd9", [0, 2, 3, 7]],
+  ["9", [0, 2, 4, 7, 10]],
+  ["maj9", [0, 2, 4, 7, 11]],
+  ["m9", [0, 2, 3, 7, 10]],
+  ["dim", [0, 3, 6]],
+  ["aug", [0, 4, 8]],
+  ["dim7", [0, 3, 6, 9]],
+  ["m7b5", [0, 3, 6, 10]],
+];
+
+export type NamedChord = { name: string; root: number; tones: string[]; extras: string[]; bass: string | null };
+
+/**
+ * The chord that best explains a set of note names. weights[pc] = how much each note name
+ * sounds (0 = not at all); bassPc = the lowest note, if known. Notes outside the shape count
+ * against it, missing shape notes a little (a missing 5th hardly), simpler shapes win ties,
+ * and a root in the bass is preferred.
+ */
+export function chordFromNotes(weights: number[], bassPc: number | null, flats: boolean, bassBonus = 0.08): NamedChord | null {
+  const total = weights.reduce((a, b) => a + b, 0);
+  if (total <= 0) return null;
+  const w = weights.map((x) => x / total);
+  let best: { score: number; root: number; name: string; ivs: number[] } | null = null;
+  for (let root = 0; root < 12; root++) {
+    if (w[root] <= 0) continue; // the root has to be played
+    for (const [name, ivs] of SHAPES) {
+      const inShape = new Set(ivs.map((i) => (root + i) % 12));
+      let score = 0;
+      for (let pc = 0; pc < 12; pc++) score += inShape.has(pc) ? w[pc] : -0.8 * w[pc];
+      for (const i of ivs) if (w[(root + i) % 12] <= 0) score -= i === 7 ? 0.02 : 0.07;
+      score -= 0.012 * ivs.length;
+      if (bassPc !== null && bassPc === root) score += bassBonus;
+      if (!best || score > best.score + 1e-9) best = { score, root, name, ivs };
+    }
+  }
+  if (!best) return null;
+  const names = flats ? FLATS : SHARPS;
+  const played = best.ivs.filter((i) => w[(best!.root + i) % 12] > 0);
+  const extra = [...Array(12).keys()].filter((pc) => w[pc] > 0 && !best!.ivs.includes(mod12(pc - best!.root)));
+  const tones = played.map((i) => names[(best!.root + i) % 12]);
+  const extras = extra.map((pc) => names[pc]);
+  const slash = bassPc !== null && bassPc !== best.root ? names[bassPc] : null;
+  return { name: names[best.root] + best.name + (slash ? `/${slash}` : ""), root: best.root, tones, extras, bass: slash };
+}

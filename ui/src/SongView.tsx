@@ -1081,6 +1081,7 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
         duration={duration}
         position={position}
         grid={grid}
+        chords={grid?.chords}
         keyName={analysis ? transposeKey(analysis.key.name, practice.transpose) : null}
         transpose={practice.transpose}
         controlsWidth={CONTROLS_WIDTH}

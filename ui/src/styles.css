@@ -189,6 +189,7 @@ input.click-vol { width: 70px; }
   border-left: 2px solid var(--line); color: var(--text); overflow: hidden; white-space: nowrap; cursor: pointer;
 }
 .chord.nc { opacity: 0.55; font-style: italic; }
+.chord.sel { background: rgba(245, 185, 66, 0.32); border-left-color: var(--accent); color: #fff; box-shadow: inset 0 0 0 1px var(--accent); }
 .chord.now { background: rgba(245, 185, 66, 0.18); border-left-color: var(--accent); color: var(--accent); }
 .loop-region {
   position: absolute; top: 0; bottom: 0; pointer-events: none;
@@ -329,3 +330,10 @@ input.rename { width: 100%; max-width: 360px; }
 .pitch-menu label input { margin-top: 3px; }
 .pitch-menu label span { display: flex; flex-direction: column; }
 .pitch-menu small { color: var(--muted); }
+
+/* piano roll: chord row and chord inspector */
+.pr-chords { display: grid; border-top: 1px solid var(--line); height: 28px; }
+.pr-chords-label { display: flex; align-items: center; justify-content: flex-end; padding-right: 12px; border-right: 1px solid var(--line); }
+.pr-chords .wave.chords { height: 28px; }
+.pr-chord { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; padding: 2px 4px 2px 10px; border: 1px solid rgba(245, 185, 66, 0.5); border-radius: 6px; background: rgba(245, 185, 66, 0.07); }
+.pr-chord strong.gold { color: var(--accent); }

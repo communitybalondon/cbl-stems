@@ -86,7 +86,7 @@ ui/                    browser app source (Vite + React + TS); `npm run build` w
                        the pitched stems, one for the drums so key changes can skip them; Keep tone = formant
                        compensation); useBaked() swaps in high-quality renders; A-B loop; click scheduler
   src/Library.tsx, SeparateDialog.tsx, SongView.tsx, Ruler.tsx (bars + chords), Waveform.tsx, ExportDialog.tsx,
-  CifraPanel.tsx (cifra view/editor), PianoRoll.tsx (canvas piano roll), Models.tsx (Models screen + Add a model),
+  CifraPanel.tsx (cifra view/editor), PianoRoll.tsx (canvas piano roll + chord inspector), Models.tsx (Models screen + Add a model),
   Welcome.tsx (packaged app's first start + songs folder), lifecycle.ts (Quit / Restart), music.ts (transposition)
 ```
 

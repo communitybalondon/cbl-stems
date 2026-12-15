@@ -85,11 +85,13 @@ export function ChordStrip({
   view,
   position,
   onSeek,
+  selected,
 }: {
   segments: ChordSegment[];
   view: View;
   position: number;
   onSeek: (t: number) => void;
+  selected?: { start: number; end: number } | null; // shown as picked (the piano roll's chord inspector)
 }) {
   const span = Math.max(1e-6, view.end - view.start);
   return (
@@ -104,7 +106,7 @@ export function ChordStrip({
           return (
             <div
               key={`${s.start}-${s.chord}`}
-              className={`chord ${now ? "now" : ""} ${s.chord === "N" ? "nc" : ""}`}
+              className={`chord ${now ? "now" : ""} ${s.chord === "N" ? "nc" : ""} ${selected && selected.start === s.start ? "sel" : ""}`}
               style={{ left: `${((a - view.start) / span) * 100}%`, width: `${((b - a) / span) * 100}%` }}
               title={`${s.chord === "N" ? "No chord" : s.chord} (${formatTime(s.start, true)})`}
               onMouseDown={(e) => {
