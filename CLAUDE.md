@@ -94,7 +94,7 @@ ui/                    browser app source (Vite + React + TS); `npm run build` w
   same library in Python (`python-stretch`), all stems in one multichannel pass.
 - Cifra: `lyrics.json` (Whisper words + any pasted lyrics) and `cifra.json` (chords in the ORIGINAL key;
   transpose/capo applied when shown or exported). Edits set `"edited": true`; only Rebuild replaces them.
-- **Packaged app (M6):** the launcher sets `CBL_STEMS_PACKAGED=1` and the folders; the engine then shows the Welcome page (until `welcome_done`), a Quit button, and the songs folder setting. Exit code 3 from `cbl-stems app` = "restart me". The app installs from `uv.lock` with `--frozen`, so **commit an up-to-date uv.lock before building** (build.py checks it).
+- **Packaged app (M6):** the launcher sets `CBL_STEMS_PACKAGED=1` and the folders; the engine then shows the Welcome page (until `welcome_done`), a Quit button, and the songs folder setting. Exit code 3 from `cbl-stems app` = "restart me". Since 0.7 it opens in a Chrome/Edge app window (own profile in `<support>/window`; a tab if neither is installed), and closing the last window quits after 10 s once no job is running (`server.PageWatch`, counted from `/api/events` connections). The app installs from `uv.lock` with `--frozen`, so **commit an up-to-date uv.lock before building** (build.py checks it).
 - **After changing anything in `ui/`, run `npm run build` and commit `src/cbl_stems/web`** (the owner only does `git pull` + `uv run cbl-stems app`).
 
 ## Model registry
