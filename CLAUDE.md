@@ -37,7 +37,7 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 - **UI:** Vite + React + TypeScript (same as CBL Loops). HTML Canvas for waveforms and the piano roll. Web Audio API for playback.
 - **Time-stretch for practice speed:** Signalsmith Stretch (MIT, npm `signalsmith-stretch`, runs in an AudioWorklet). One node with 2 channels per stem. The same library can do pitch-shift later for key change.
 
-## Code map (M6)
+## Code map (0.8.3)
 ```
 src/cbl_stems/
   cli.py          command line: app, info, models, download, separate, analyse, notes, add-model, set-default,
@@ -191,7 +191,8 @@ On first start: the songs folder, download a model (BS-RoFormer SW or HTDemucs 6
   - Order: bass + vocal lead sheet first, then piano once M7's engines are chosen, then bass tab.
 
 ### Future (not planned yet)
-- **Better chords:** a trained chord model, since v1 isn't good enough (owner, after M3: "still not happy with the chords, come back to it later"). The notes from M4 (bass line, piano) could also feed the chord finder. Test case: *Life is a Highway* riff (Dm C Bb shown as Bb throughout); see NOTES.md. Guitar notes on the piano roll are also too scattered.
+- **Better chords:** *0.8.x: four finders chosen per song (Original = default, Original + notes, Jiang, BTC); analysis.json keeps them all under `chord_sets`. The owner found Original best on his Mac songs, Jiang best on Life is a Highway. 0.8.3 added the piano-roll chord inspector.* Next: chord corrections in the app (they double as test answers).
+- **Key change quality:** 0.8.2 added an optional Rubber Band R3 render per key (off by default) and drums that keep their pitch; owner to judge.
 - **Chained models:** split drums into kick/snare/toms/cymbals, and vocals into lead and backing.
 - **In-browser "team edition"** (the owner asked about this during M6; first step would be timing BS-RoFormer SW converted to ONNX in Chrome on his Mac): a page hosted on the church site that runs ONNX-converted models with WebGPU, so there is nothing to install. The trade-off is that each new model needs converting before it works.
 
