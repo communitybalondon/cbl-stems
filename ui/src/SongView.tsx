@@ -479,6 +479,12 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hq, practice.transpose, keepTone, drumsKeepPitch, loadedStems, pitchJobsDone, slug, run.name]);
 
+  // The piano roll's "Hear notes": played by the player, in the key shown.
+  const hearNotes = useCallback(
+    (notes: number[][] | null) => playerRef.current?.setNotes(notes, practice.transpose),
+    [practice.transpose],
+  );
+
   const setTranspose = useCallback(
     (n: number) => setPractice((p) => ({ ...p, transpose: Math.max(-6, Math.min(6, n)) })),
     [setPractice],
@@ -1087,6 +1093,7 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
         controlsWidth={CONTROLS_WIDTH}
         onSeek={seek}
         onTimeWheel={onTimeWheel}
+        onHearNotes={hearNotes}
       />
 
       {analysis && (

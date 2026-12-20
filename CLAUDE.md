@@ -54,6 +54,11 @@ src/cbl_stems/
   chord_engines.py the trained chord finders (Jiang, BTC): weights download (pinned commits + SHA-256),
                   full mix -> per-frame chord scores -> Viterbi with changes only on beats; names
   chord_models/   Jiang 2019 (jiang/, MIT, commit 481f4ce) and BTC (btc/, MIT, commit 2682317), inference code only
+  note_engines.py note engines for the piano roll (M7): Basic Pitch (notes.py), Transkun (piano), MuScriptor
+                  small/medium; notes/<engine>/<stem>.json next to Basic Pitch's notes/<stem>.json, choice per
+                  stem in notes/choice.json
+  note_models/    Transkun 2.0.1 (transkun/, MIT) and MuScriptor 0.4.0 (muscriptor/, code MIT, weights CC BY-NC),
+                  inference code only (no torchaudio, no beat-this)
   pitch_hq.py     high-quality key change: Rubber Band R3 renders of a run's stems per key (pylibrb, GPL),
                   cached in <song>/pitched/<run>/<tag>/; job kind "pitch"; also used by exports
   music.py        note/key/chord names and transposition (same rules as ui/src/music.ts)
@@ -175,7 +180,7 @@ On first start: the songs folder, download a model (BS-RoFormer SW or HTDemucs 6
 - **M4, piano roll:** per-stem transcription, the scrolling piano roll synced to playback, scale highlighting, and MIDI export. *(Built 14 Dec 2026; see NOTES.md.)*
 - **M5, model manager:** registry UI, download/verify/add/delete, per-job model choice, keeping runs from several models for A/B comparison, and HTDemucs support (needs the `demucs` package). *(Built 14 Dec 2026; see NOTES.md.)*
 - **M6, packaging for the team:** a one-click Mac app and Windows installer (the engine runs in the background and the UI opens in the browser), plus first-run model download. *(Built 14 Dec 2026: a small app that installs Python + packages with the bundled uv on first start; see NOTES.md.)* Since then (0.7-0.8.3, see NOTES.md): app window, library search/rename/key column, four chord finders, key options (Keep tone, Drums keep pitch, High quality), piano-roll chord inspector.
-- **M7, better note engines** (owner, 20 Dec 2026; do this first: the score can only be as clean as the notes):
+- **M7, better note engines** (owner, 20 Dec 2026; do this first: the score can only be as clean as the notes): *(Built 20 Dec 2026 as 0.9.0: Transkun for piano and MuScriptor small/medium for any stem next to Basic Pitch, chosen per stem per song, with A/B, compare overlay and Hear notes on the piano roll. Trial on O Come All Ye Faithful: Transkun clearly best on piano, Basic Pitch on bass; guitar/vocals by ear. Defaults stay Basic Pitch until the owner picks. ByteDance, aria-amt and YourMT3+ not added: not needed so far. See NOTES.md.)*
   - Today every stem is transcribed with Basic Pitch (small, works on any instrument, not great at any). Guitar notes are especially scattered.
   - No piano-specific SEPARATION model: on MVSEP's piano leaderboard BS-RoFormer SW (7.83 SDR) already beats their dedicated piano models (MDX23C / MelRoformer / SCNet, up to 6.19). Note recognition is where the gain is.
   - Selectable note engines per stem, like the chord finders: several kept side by side, chosen per song, compared on the piano roll. Candidates: piano: Transkun (Yujia Yan; state of the art on MAESTRO), aria-amt (EleutherAI; seq-to-seq), ByteDance high-resolution piano transcription; guitar / bass / vocals / other: MuScriptor (Kyutai + Mirelo, July 2026, open-weight multi-instrument, ISMIR 2026) and YourMT3+.

@@ -97,6 +97,7 @@ class JobRequest(Strict):
     language: str | None = None  # lyrics only
     device: str | None = None    # None = the device chosen in Settings
     stems: list[str] | None = None
+    engine: str | None = None    # notes only: which note engine (note_engines.py; default Basic Pitch)
 
 
 class FileRef(Strict):
@@ -138,6 +139,10 @@ class PitchRequest(Strict):
     semitones: int
     formant: bool = True
     skip: list[str] = []        # stems left at their own pitch (the drums, with "Drums keep pitch")
+
+
+class NoteEngineChoice(Strict):
+    engine: str
 
 
 class ChordEngineChoice(Strict):
@@ -347,12 +352,19 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
                 if not (model.checkpoint.urls and model.config.urls):
                     raise HTTPException(400, f"{model.name} has no download link. Add its files on the Models screen.")
                 app.state.jobs.submit_model("download", model.id, model.name)
+        payload = None
+        if req.kind == "notes" and req.engine:
+            from . import note_engines
+
+            if req.engine not in note_engines.ENGINES:
+                raise HTTPException(400, f"Unknown note engine '{req.engine}'.")
+            payload = {"engine": req.engine}
         for slug in req.slugs:
             if app.state.jobs.active_for(slug):
                 continue  # already queued or running
             try:
                 added.append(app.state.jobs.submit(slug, model_id, device, req.stems, kind=req.kind,
-                                                   language=req.language).id)
+                                                   language=req.language, payload=payload).id)
             except KeyError as e:
                 raise _not_found(e)
             except ValueError as e:
@@ -546,15 +558,36 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
             summary = library.song_details(slug)
         except KeyError as e:
             raise _not_found(e)
-        run = next((r for r in summary["runs"] if r["name"] == summary["run"]), None)
-        return {"available": nt.available(slug), "pitched": nt.pitched_stems(run["stems"]) if run else []}
+        from . import note_engines as ne
 
-    @app.get("/api/songs/{slug}/notes/{stem}.mid")
-    def notes_midi(slug: str, stem: str, transpose: int = 0):
+        run = next((r for r in summary["runs"] if r["name"] == summary["run"]), None)
+        return {
+            "available": nt.available(slug),
+            "pitched": nt.pitched_stems(run["stems"]) if run else [],
+            "engines": nt.found_engines(slug),          # {stem: engines with notes}
+            "chosen": nt.choices(slug),                 # {stem: engine shown}
+            "catalogue": [{"id": e, "name": i["name"], "stems": i["stems"], "about": i["about"],
+                           "size_mb": i["size_mb"], "ready": ne.ready(e)} for e, i in ne.ENGINES.items()],
+        }
+
+    @app.put("/api/songs/{slug}/notes/{stem}/engine")
+    def notes_choose(slug: str, stem: str, req: NoteEngineChoice):
         from . import notes as nt
 
         try:
-            data = nt.read(slug, stem)
+            library.song_dir(slug)
+            return {"chosen": nt.choose(slug, stem, req.engine)}
+        except KeyError as e:
+            raise _not_found(e)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/songs/{slug}/notes/{stem}.mid")
+    def notes_midi(slug: str, stem: str, transpose: int = 0, engine: str | None = None):
+        from . import notes as nt
+
+        try:
+            data = nt.read(slug, stem, engine)
             title = library.song_summary(library.song_dir(slug))["title"]
             analysis = library.read_analysis(library.song_dir(slug)) or {}
         except KeyError as e:
@@ -572,11 +605,12 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
                         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_quote(name)}"})
 
     @app.get("/api/songs/{slug}/notes/{stem}")
-    def notes_get(slug: str, stem: str):
+    def notes_get(slug: str, stem: str, engine: str | None = None):
+        """A stem's notes: from the engine given, else the one chosen for the song."""
         from . import notes as nt
 
         try:
-            data = nt.read(slug, stem)
+            data = nt.read(slug, stem, engine)
         except KeyError as e:
             raise _not_found(e)
         if not data:

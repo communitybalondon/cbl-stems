@@ -75,7 +75,8 @@ def test_notes_job_and_api(home, tmp_path):
         sf.write(str(run_dir / f"{stem}.flac"), np.stack([audio, audio], 1), SR, subtype="PCM_24")
     (run_dir / "run.json").write_text(json.dumps({"stems": ["bass", "drums"], "sample_rate": SR}))
     with TestClient(create_app(JobManager())) as c:
-        assert c.get(f"/api/songs/{slug}/notes").json() == {"available": [], "pitched": ["bass"]}
+        listed = c.get(f"/api/songs/{slug}/notes").json()
+        assert listed["available"] == [] and listed["pitched"] == ["bass"] and listed["engines"] == {}
         c.post("/api/jobs", json={"slugs": [slug], "kind": "notes"})
         assert c.app.state.jobs.wait_idle(60)
         job = c.get("/api/jobs").json()[-1]

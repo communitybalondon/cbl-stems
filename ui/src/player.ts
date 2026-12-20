@@ -66,6 +66,14 @@ export class Player {
   private clickOn = false;
   private clickScheduledUntil = 0; // audio-clock time up to which clicks are scheduled
   private clickTimer: Worker | null = null;
+  // Note player: the piano roll's notes played with a simple tone, on the same clock as the
+  // click (so it follows speed, loops and seeks). Notes: [start, end, pitch, velocity], sorted.
+  private noteGain: GainNode;
+  private noteList: number[][] = [];
+  private noteShift = 0; // semitones added (the key change)
+  private notesOn = false;
+  private notesScheduledUntil = 0;
+  private noteVoices: { osc: OscillatorNode[]; env: GainNode; end: number }[] = [];
 
   constructor(sampleRate: number) {
     // Matching the stems' sample rate means the browser doesn't resample them on load.
@@ -82,6 +90,9 @@ export class Player {
     this.clickGain = ctx.createGain();
     this.clickGain.gain.value = 0.5;
     this.clickGain.connect(ctx.destination);
+    this.noteGain = ctx.createGain(); // also bypasses the master (heard with the stems muted)
+    this.noteGain.gain.value = 0.35;
+    this.noteGain.connect(ctx.destination);
   }
 
   // --- loading ------------------------------------------------------------------------
@@ -490,16 +501,115 @@ export class Player {
     this.clickGain.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.015);
     if (on === this.clickOn) return;
     this.clickOn = on;
-    if (on && !this.clickTimer) {
-      // A worker keeps ticking even when the tab is in the background (page timers get slowed down).
-      const code = "setInterval(() => postMessage(0), 25);";
-      this.clickTimer = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
-      this.clickTimer.onmessage = () => this.scheduleClicks();
-    }
+    if (on) this.ensureTicker();
     this.resetClicks();
   }
 
+  /** A worker keeps ticking even when the tab is in the background (page timers get slowed down). */
+  private ensureTicker() {
+    if (this.clickTimer) return;
+    const code = "setInterval(() => postMessage(0), 25);";
+    this.clickTimer = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+    this.clickTimer.onmessage = () => {
+      this.scheduleClicks();
+      this.scheduleNotes();
+    };
+  }
+
+  /** Play these notes along (null = stop). shift: semitones to add; gain: linear. */
+  setNotes(notes: number[][] | null, shift: number, gain = 0.35) {
+    this.noteGain.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.015);
+    const list = notes ?? [];
+    const changed = list !== this.noteList || shift !== this.noteShift || !!notes !== this.notesOn;
+    this.noteList = list;
+    this.noteShift = shift;
+    this.notesOn = !!notes && list.length > 0;
+    if (this.notesOn) this.ensureTicker();
+    if (changed) this.resetNotes();
+  }
+
+  private resetNotes() {
+    this.notesScheduledUntil = 0;
+    const now = this.ctx.currentTime;
+    for (const v of this.noteVoices) {
+      v.env.gain.cancelScheduledValues(now);
+      v.env.gain.setTargetAtTime(0, now, 0.01);
+      for (const o of v.osc) {
+        try {
+          o.stop(now + 0.05);
+        } catch {
+          /* not started yet or done */
+        }
+      }
+    }
+    this.noteVoices = [];
+  }
+
+  private scheduleNotes() {
+    if (!this.notesOn || !this.playing || this.noteList.length === 0) return;
+    const now = this.ctx.currentTime;
+    const from = Math.max(now, this.notesScheduledUntil, this.startedAt);
+    const to = now + CLICK_AHEAD;
+    if (to <= from) return;
+    const p0 = this.positionAt(from);
+    const span = (to - from) * this.rate;
+    const pieces: [number, number, number, number][] = []; // [song start, song end, clock time of start, cut-off]
+    const l = this.loop;
+    if (l && this.offset < l.end && p0 + span > l.end) {
+      pieces.push([p0, l.end, from, l.end]);
+      pieces.push([l.start, l.start + (p0 + span - l.end), from + (l.end - p0) / this.rate, l.end]);
+    } else {
+      pieces.push([p0, p0 + span, from, l && this.offset < l.end ? l.end : Infinity]);
+    }
+    const notes = this.noteList;
+    for (const [a, b, t0, cut] of pieces) {
+      let lo = 0;
+      let hi = notes.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (notes[mid][0] < a) lo = mid + 1;
+        else hi = mid;
+      }
+      for (let i = lo; i < notes.length && notes[i][0] < b; i++) {
+        const [s, e, p, v] = notes[i];
+        const dur = Math.min(Math.min(e, cut) - s, 4) / this.rate;
+        if (dur > 0.01) this.noteVoice(t0 + (s - a) / this.rate, dur, p + this.noteShift, v ?? 0.8);
+      }
+    }
+    this.notesScheduledUntil = to;
+    this.noteVoices = this.noteVoices.filter((x) => x.end > now);
+  }
+
+  /** A soft electric-piano-ish tone: a triangle plus a quiet sine an octave up, quick decay. */
+  private noteVoice(time: number, dur: number, midi: number, velocity: number) {
+    const f = 440 * Math.pow(2, (midi - 69) / 12);
+    const env = this.ctx.createGain();
+    const peak = 0.12 + 0.18 * Math.min(1, velocity);
+    env.gain.setValueAtTime(0, time);
+    env.gain.linearRampToValueAtTime(peak, time + 0.006);
+    env.gain.setTargetAtTime(peak * 0.45, time + 0.006, 0.25);
+    env.gain.setTargetAtTime(0, time + dur, 0.05);
+    const a = this.ctx.createOscillator();
+    a.type = "triangle";
+    a.frequency.value = f;
+    const b = this.ctx.createOscillator();
+    b.frequency.value = f * 2;
+    const bGain = this.ctx.createGain();
+    bGain.gain.value = 0.25;
+    a.connect(env);
+    b.connect(bGain).connect(env);
+    env.connect(this.noteGain);
+    const end = time + dur + 0.3;
+    for (const o of [a, b]) {
+      o.start(time);
+      o.stop(end);
+    }
+    a.onended = () => env.disconnect();
+    this.noteVoices.push({ osc: [a, b], env, end });
+  }
+
   private resetClicks() {
+    this.resetNotes();
     this.clickScheduledUntil = 0;
     // Clicks already scheduled past a pause/seek are stopped by muting the old voices.
     for (const v of this.clickVoices) {

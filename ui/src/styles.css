@@ -337,3 +337,10 @@ input.rename { width: 100%; max-width: 360px; }
 .pr-chords .wave.chords { height: 28px; }
 .pr-chord { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; padding: 2px 4px 2px 10px; border: 1px solid rgba(245, 185, 66, 0.5); border-radius: 6px; background: rgba(245, 185, 66, 0.07); }
 .pr-chord strong.gold { color: var(--accent); }
+
+/* piano roll: note engines (M7) */
+.pr-engines { display: grid; border-top: 1px solid var(--line); min-height: 34px; }
+.pr-engines-label { display: flex; align-items: center; justify-content: flex-end; padding-right: 12px; border-right: 1px solid var(--line); }
+.pr-engines-tools { display: flex; align-items: center; gap: 8px; padding: 4px 10px; flex-wrap: wrap; }
+.pr-engine-about { max-width: 520px; }
+.pr-compare { display: inline-flex; align-items: center; gap: 6px; }
