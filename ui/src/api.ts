@@ -241,6 +241,7 @@ export type UpdateStatus = {
   releases_page: string;
   download: { state: "idle" | "downloading" | "ready" | "failed"; done: number; total: number; error: string };
   failed: { version: string; error: string } | null; // an update that didn't install at the last restart
+  just_updated: { version: string; notes: string; date: string } | null; // installed as an update, not read yet
 };
 
 export const api = {
@@ -264,6 +265,7 @@ export const api = {
   updateStatus: () => call<UpdateStatus>("GET", "/api/update"),
   checkForUpdate: () => call<UpdateStatus>("POST", "/api/update/check"),
   installUpdate: () => call<UpdateStatus>("POST", "/api/update/install"),
+  updateSeen: () => call<UpdateStatus>("POST", "/api/update/seen"),
   forgetFailedUpdate: () => call<UpdateStatus>("POST", "/api/update/forget-failed"),
   quit: (restart = false) => call<{ ok: boolean }>("POST", "/api/quit", { restart }),
   claimPage: (page: string) => call<{ ok: boolean }>("POST", "/api/pages/claim", { page }),

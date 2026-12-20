@@ -348,6 +348,8 @@ input.rename { width: 100%; max-width: 360px; }
 /* updates (Updates.tsx) */
 .banner.update-banner { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between;
   background: #17283a; color: #d3e6fb; border: 1px solid #2b4866; margin: 0 0 12px; }
+.banner.update-banner.updated { background: #17301f; color: #cdeed8; border-color: #2a5a3a; }
+.banner.update-banner.updated .update-notes { color: #b4dcc1; }
 .banner.update-banner.error { background: #3b1d1d; color: #fecaca; border-color: #5b2a2a; }
 .update-actions { display: flex; gap: 6px; flex-shrink: 0; align-items: center; }
 .update-notes { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: #b9cde3; }

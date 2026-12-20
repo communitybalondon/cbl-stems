@@ -10,7 +10,9 @@ export function useUpdates(packaged: boolean) {
   const refresh = useCallback(() => {
     api.updateStatus().then(setStatus, () => {});
   }, []);
-  const busy = status?.checking || status?.download.state === "downloading";
+  // Every second while something's happening (or the first check after the start is still to come).
+  const busy =
+    status?.checking || status?.download.state === "downloading" || (status?.enabled && status.checked_at === null);
   useEffect(() => {
     if (!packaged) return;
     refresh();
@@ -74,6 +76,29 @@ export function UpdateBanner({
           </button>
           <button className="small" onClick={() => setHidden(`failed-${status.failed!.version}`)}>
             Not now
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (status.just_updated && !(status.available && status.latest)) {
+    const done = noteLines(status.just_updated.notes);
+    return (
+      <div className="banner update-banner updated">
+        <div>
+          CBL Stems was updated to {status.just_updated.version}.
+          {done.length > 0 && (
+            <ul className="update-notes">
+              {done.map((l, i) => (
+                <li key={i}>{l}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="update-actions">
+          <button className="small primary" onClick={() => act(api.updateSeen)}>
+            OK
           </button>
         </div>
       </div>

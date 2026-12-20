@@ -521,6 +521,11 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
         except UpdateError as e:
             raise HTTPException(400, str(e)) from e
 
+    @app.post("/api/update/seen")
+    def update_seen():
+        app.state.updater.mark_seen()  # "Updated to X: what's new" was read
+        return app.state.updater.status()
+
     @app.post("/api/update/forget-failed")
     def update_forget_failed():
         app.state.updater.forget_failed()

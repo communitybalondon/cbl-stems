@@ -192,6 +192,19 @@ def test_update_routes(home, packaged):
         assert c.post("/api/update/forget-failed").json()["failed"] is None
 
 
+def test_after_an_update_whats_new_shows_once(home, packaged, monkeypatch):
+    from cbl_stems import settings
+
+    monkeypatch.setenv("CBL_STEMS_SETTINGS", str(packaged.parent / "settings.json"))
+    u = updates.Updater(fetch=lambda *a: b"{}")
+    assert u.status()["just_updated"] is None                       # installed by hand: nothing to say
+    (packaged / __version__).mkdir(parents=True)
+    (packaged / __version__ / "ready.json").write_text(json.dumps({"version": __version__, "notes": "- Shiny"}))
+    assert u.status()["just_updated"]["notes"] == "- Shiny"
+    u.mark_seen()
+    assert settings.load()["seen_version"] == __version__ and u.status()["just_updated"] is None
+
+
 # --- the launcher ------------------------------------------------------------------------------
 @pytest.fixture
 def launcher(monkeypatch, tmp_path):
@@ -279,7 +292,7 @@ def test_engine_hears_where_updates_go(launcher):
 # --- the release tools ---------------------------------------------------------------------------
 def test_build_makes_the_update_package_and_notes(monkeypatch, tmp_path):
     build = load("cbl_build_updates", "packaging/build.py")
-    assert "updates itself" in build.release_notes("0.9.1")
+    assert "updates itself" in build.release_notes("0.9.1") and "what's new" in build.release_notes("0.9.2")
     with pytest.raises(SystemExit, match="no section"):
         build.release_notes("99.0.0")
     monkeypatch.setattr(build, "BUILD", tmp_path / "build")

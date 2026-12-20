@@ -170,6 +170,24 @@ class Updater:
             return None
         return {"version": str(f["version"]), "error": str(f.get("error", ""))[:500]}
 
+    def just_updated(self) -> dict | None:
+        """This version was installed as an update and its what's-new hasn't been read yet."""
+        from . import settings
+
+        d = updates_dir()
+        if not d or settings.load().get("seen_version") == __version__:
+            return None
+        try:
+            info = json.loads((d / __version__ / "ready.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return {"version": __version__, "notes": str(info.get("notes", ""))[:4000], "date": str(info.get("date", ""))}
+
+    def mark_seen(self) -> None:
+        from . import settings
+
+        settings.save({"seen_version": __version__})
+
     def status(self) -> dict:
         with self.lock:
             offer = self.offer
@@ -187,6 +205,7 @@ class Updater:
                 "needs_installer": needs_installer,
                 "installer_url": str(installers.get(platform_name(), RELEASES_PAGE)),
                 "releases_page": RELEASES_PAGE, "download": download, "failed": self.failed(),
+                "just_updated": self.just_updated() if self.enabled() else None,
             }
 
     # --- checking ---
