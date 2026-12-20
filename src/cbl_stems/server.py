@@ -219,6 +219,10 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
     app = FastAPI(title="CBL Stems", version=__version__)
     app.state.jobs = jobs or JobManager()
     app.state.pages = PageWatch()
+    from . import updates
+
+    app.state.updater = updates.Updater()
+    app.state.updater.start_background_checks()  # only in the packaged app with a release key
     started_fingerprint = code_fingerprint()
     cache: dict = {}
 
@@ -498,6 +502,29 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
         if server is not None:
             threading.Timer(0.3, lambda: setattr(server, "should_exit", True)).start()
         return {"ok": True}
+
+    # --- updates (the packaged app: see updates.py) ---
+    @app.get("/api/update")
+    def update_status():
+        return app.state.updater.status()
+
+    @app.post("/api/update/check")
+    def update_check():
+        return app.state.updater.check()
+
+    @app.post("/api/update/install")
+    def update_install():
+        from .updates import UpdateError
+
+        try:
+            return app.state.updater.install()
+        except UpdateError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/api/update/forget-failed")
+    def update_forget_failed():
+        app.state.updater.forget_failed()
+        return app.state.updater.status()
 
     @app.delete("/api/jobs/{job_id}")
     def cancel_job(job_id: int):

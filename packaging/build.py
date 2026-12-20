@@ -5,6 +5,10 @@
     uv run python packaging/build.py --windows  # just the Windows installer (needs makensis:
                                                 #   Mac: brew install makensis; Linux: apt install nsis)
 
+Every build also makes the update package (CBL-Stems-<v>-update.zip: the app's code, what
+the app downloads to update itself) and the release notes (CBL-Stems-<v>-notes.md, from
+packaging/release-notes.md). packaging/release.py signs and publishes them.
+
 What goes in: the bundled `uv` (downloaded from its GitHub release, checksum checked),
 the app's code (src/ with the built browser app, vendor/msst, models/registry.yaml,
 pyproject.toml, uv.lock) and packaging/launcher.py. No Python, no packages, no models:
@@ -141,6 +145,37 @@ def stage_code(dest: Path, ver: str, bid: str) -> None:
     (dest / "build.json").write_text(json.dumps({"version": ver, "build_id": bid}, indent=2) + "\n")
 
 
+# --- the update package and its notes ---------------------------------------------------------
+def build_update(ver: str, bid: str) -> Path:
+    say("Building the update package")
+    root = BUILD / "update"
+    stage_code(root, ver, bid)
+    DIST.mkdir(exist_ok=True)
+    out = DIST / f"CBL-Stems-{ver}-update.zip"
+    with zipfile.ZipFile(out, "w") as z:
+        for p in sorted(root.rglob("*")):
+            if p.is_file():
+                zip_add(z, p, p.relative_to(root).as_posix())
+    say(f"  dist/{out.name} ({out.stat().st_size / 1e6:.1f} MB)")
+    return out
+
+
+def release_notes(ver: str) -> str:
+    """This version's section of packaging/release-notes.md ("## 0.9.1" up to the next "## ")."""
+    text = (PACKAGING / "release-notes.md").read_text(encoding="utf-8")
+    m = re.search(rf"^## {re.escape(ver)}[^\n]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    if not m or not m.group(1).strip():
+        raise SystemExit(f"packaging/release-notes.md has no section for {ver}: add one (## {ver})")
+    return m.group(1).strip() + "\n"
+
+
+def check_update_key() -> None:
+    key = ROOT / "src" / "cbl_stems" / "update_key.txt"
+    if not key.is_file() or len(key.read_text().strip()) != 64:
+        raise SystemExit("src/cbl_stems/update_key.txt is missing: run `uv run python packaging/release.py keygen` "
+                         "once (on the computer that publishes releases), then build again.")
+
+
 # --- Mac -----------------------------------------------------------------------------------------
 MAC_START = """#!/bin/bash
 # CBL Stems: start the launcher (app/launcher.py) with the uv inside this app.
@@ -199,7 +234,8 @@ CBL Stems opens in its own window if Google Chrome (or Edge/Brave) is installed,
 in your browser. Songs are kept in Documents/CBL Stems. To stop CBL Stems, close its window
 (or press Quit); a separation that's still running finishes first. To open it again, open the app.
 
-To update: replace the app in Applications with the new one. Your songs and models stay.
+Updates: CBL Stems checks for new versions itself and shows an Update button in the Library.
+You can also replace the app in Applications with a newer one. Your songs and models stay.
 """
 
 
@@ -284,9 +320,13 @@ def main() -> int:
     both = not (args.mac or args.windows)
     if not args.skip_lock_check:
         check_lock()
+    check_update_key()
     ver = version()
+    notes = release_notes(ver)
     bid = build_id(ver)
     say(f"CBL Stems {ver} (build {bid})")
+    build_update(ver, bid)
+    (DIST / f"CBL-Stems-{ver}-notes.md").write_text(notes, encoding="utf-8")
     if both or args.mac:
         build_mac(ver, bid)
     if both or args.windows:

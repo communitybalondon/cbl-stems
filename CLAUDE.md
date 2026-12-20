@@ -37,7 +37,7 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 - **UI:** Vite + React + TypeScript (same as CBL Loops). HTML Canvas for waveforms and the piano roll. Web Audio API for playback.
 - **Time-stretch for practice speed:** Signalsmith Stretch (MIT, npm `signalsmith-stretch`, runs in an AudioWorklet). One node with 2 channels per stem. The same library can do pitch-shift later for key change.
 
-## Code map (0.8.3)
+## Code map (0.9.1)
 ```
 src/cbl_stems/
   cli.py          command line: app, info, models, download, separate, analyse, notes, add-model, set-default,
@@ -77,10 +77,17 @@ src/cbl_stems/
   downloads.py    downloads with mirrors, resume and sha256 checks
   audio_io.py     reads any audio (soundfile, ffmpeg fallback), writes 24-bit FLAC
   devices.py      cuda -> mps -> cpu
+  updates.py      the packaged app's updates: checks the signed latest.json on the releases repo, downloads +
+                  checks + unpacks the update into <support>/updates/<v>/ (the launcher installs it on restart)
+  ed25519.py      Ed25519 signatures in plain Python (checks updates; release.py signs with it)
+  update_key.txt  the release key's public half (made by release.py keygen; the secret stays on the Mac)
   paths.py        data/ inside the app folder (override with CBL_STEMS_HOME / _MODELS / _SETTINGS); ffmpeg; packaged()
 packaging/             the Mac app + Windows installer (M6)
-  launcher.py          what the app runs: first-start setup with uv (progress page), starts/restarts the engine
-  build.py             builds dist/CBL-Stems-<v>-mac.zip and -windows-setup.exe (bundles uv)
+  launcher.py          what the app runs: first-start setup with uv (progress page), starts/restarts the engine;
+                       runs the newest of its own code and downloaded updates, goes back if an update fails
+  build.py             builds dist/CBL-Stems-<v>-mac.zip, -windows-setup.exe (bundles uv), -update.zip, -notes.md
+  release.py           keygen (once) / signs latest.json and publishes a release to cbl-stems-releases with gh
+  release-notes.md     what each version brings (shown next to the app's Update button; needed by build.py)
   windows/*.nsi        NSIS: installer + the small "CBL Stems.exe" the shortcuts start
   assets/, make_icon.py  the icon (icon-source.png -> .icns, .ico, ui/public/icon-*.png)
 models/registry.yaml   built-in model list
@@ -194,6 +201,7 @@ On first start: the songs folder, download a model (BS-RoFormer SW or HTDemucs 6
   - Rendering in the browser: compare OpenSheetMusicDisplay, Verovio and alphaTab (alphaTab strongest for notation + tab together); check licences, pick one.
   - Export: PDF and MusicXML (to fix details in MuseScore, free).
   - Order: bass + vocal lead sheet first, then piano once M7's engines are chosen, then bass tab.
+- **Self-updates** (owner, 20 Dec 2026, after M7; done before M8): *(Built 20 Dec 2026 as 0.9.1; see NOTES.md.)* The app checks the public releases repo `communitybalondon/cbl-stems-releases` (owner's choice over a church web page) for a signed `latest.json`, shows what's new and an Update button in the Library, downloads the code package (~4 MB), and the launcher installs it on Restart; if it fails, back to the previous version. Releases: `packaging/release.py` on the owner's Mac (gh). Updates replace the app's code, not the launcher: a launcher change means raising `LAUNCHER_API` (launcher.py) and `MIN_LAUNCHER` (release.py) together, and the apps then offer the new installer instead.
 
 ### Future (not planned yet)
 - **Better chords:** *0.8.x: four finders chosen per song (Original = default, Original + notes, Jiang, BTC); analysis.json keeps them all under `chord_sets`. The owner found Original best on his Mac songs, Jiang best on Life is a Highway. 0.8.3 added the piano-roll chord inspector.* Next: chord corrections in the app (they double as test answers).
@@ -207,3 +215,4 @@ On first start: the songs folder, download a model (BS-RoFormer SW or HTDemucs 6
 - Commit to git after each working step with clear messages.
 - Never commit model checkpoints or audio files (`.gitignore` covers them).
 - Run `uv run pytest` before committing.
+- Each release: bump the version (pyproject.toml, ui/package.json, `__init__.py`, uv.lock's cbl-stems entry), add its section to `packaging/release-notes.md`, build, and the owner publishes with `packaging/release.py`. Never commit or copy the release key's secret half.

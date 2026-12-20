@@ -67,6 +67,7 @@ def test_launcher_picks_pytorch_and_knows_when_to_set_up(monkeypatch, tmp_path):
     launcher = load("cbl_launcher", "packaging/launcher.py")
     launcher.CODE.mkdir(parents=True)
     (launcher.CODE / "uv.lock").write_text((ROOT / "uv.lock").read_text())
+    (launcher.CODE / "build.json").write_text('{"version": "dev", "build_id": "dev"}')  # as setup() copies it
     v = launcher.locked_torch_version()
     assert v[0].isdigit() and "+" not in v
     assert launcher.needs_setup()                      # nothing installed yet

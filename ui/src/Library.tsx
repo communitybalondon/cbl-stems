@@ -4,6 +4,7 @@ import { semitoneLabel, transposeKey } from "./music";
 import SeparateDialog, { JobProgress } from "./SeparateDialog";
 import { activeJob } from "./useJobs";
 import { quitApp } from "./lifecycle";
+import { UpdateBanner, useUpdates, VersionButton } from "./Updates";
 
 const ACCEPT = ".wav,.flac,.mp3,.m4a,.aac,.aif,.aiff,.ogg,.opus,.wma,.mp4,.mov,.m4v,.mkv,.webm,.avi";
 
@@ -11,6 +12,7 @@ type Upload = { name: string; progress: number; error?: string };
 
 export default function Library({ info, jobs }: { info: EngineInfo | null; jobs: Job[] }) {
   const [songs, setSongs] = useState<Song[] | null>(null);
+  const updates = useUpdates(!!info?.packaged);
   const [error, setError] = useState("");
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -123,8 +125,9 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
             Quit
           </button>
         )}
-        {info && <span className="muted small-text">v{info.version}</span>}
+        {info && <VersionButton version={info.version} status={updates.status} setStatus={updates.setStatus} />}
       </header>
+      <UpdateBanner status={updates.status} setStatus={updates.setStatus} jobs={jobs} />
 
       <section className="dropzone" onClick={() => fileInput.current?.click()}>
         <strong>Drop songs here</strong> or click to choose files

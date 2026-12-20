@@ -41,9 +41,13 @@ from pathlib import Path
 PYTHON = "3.13"
 FIRST_PORT = 8765
 RESTART_EXIT_CODE = 3
+# What downloaded updates may rely on in this launcher. An update that needs more
+# (its min_launcher is higher) is offered as a new installer instead.
+LAUNCHER_API = 1
 HERE = Path(__file__).resolve().parent          # the bundled code (pyproject.toml, uv.lock, src/, ...)
 BUILD = json.loads((HERE / "build.json").read_text(encoding="utf-8")) if (HERE / "build.json").is_file() \
     else {"version": "dev", "build_id": "dev"}
+CURRENT: dict = {}  # the build being run (this app's own, or an update installed from the app)
 WINDOWS = sys.platform == "win32"
 MAC = sys.platform == "darwin"
 
@@ -81,6 +85,8 @@ SETTINGS = SUPPORT / "settings.json"
 LOGS = SUPPORT / "logs"
 STAMP = ENV / ".cbl-stems-build"
 RUNNING = SUPPORT / "running.json"
+UPDATES = SUPPORT / "updates"          # downloaded updates, checked and unpacked by the app
+FAILED = UPDATES / "failed.json"       # an update that didn't install (the app shows it)
 
 
 def songs_dir() -> Path:
@@ -139,15 +145,94 @@ def torch_flavour() -> str:
     return "cuda" if has_nvidia() else "cpu"
 
 
-def wanted_stamp() -> str:
-    return f"{BUILD['build_id']}|{torch_flavour()}"
+# --- which code to run --------------------------------------------------------------------------
+def version_key(v: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", v or ""))
+
+
+def read_build(folder: Path) -> dict | None:
+    try:
+        b = json.loads((folder / "build.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return b if isinstance(b, dict) and b.get("version") and b.get("build_id") else None
+
+
+def failed_version() -> str:
+    try:
+        return str(json.loads(FAILED.read_text(encoding="utf-8")).get("version", ""))
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def downloaded_updates() -> list[tuple[Path, dict]]:
+    """Updates the app downloaded and checked (ready.json is written last), that this launcher
+    can run and that haven't failed to install."""
+    found = []
+    if not UPDATES.is_dir():
+        return found
+    failed = failed_version()
+    for d in sorted(UPDATES.iterdir()):
+        if not d.is_dir() or d.name.endswith(".tmp"):
+            continue
+        try:
+            ready = json.loads((d / "ready.json").read_text(encoding="utf-8"))
+            needs = int(ready.get("min_launcher", 1))
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+        b = read_build(d)
+        if b and b["version"] != failed and needs <= LAUNCHER_API:
+            found.append((d, b))
+    return found
+
+
+def wanted_stamp(build: dict | None = None) -> str:
+    return f"{(build or BUILD)['build_id']}|{torch_flavour()}"
+
+
+def installed_ok(build: dict | None) -> bool:
+    """The app folder holds a complete install of this build (the stamp is written last)."""
+    try:
+        return bool(build) and env_python().is_file() and \
+            STAMP.read_text(encoding="utf-8").strip() == wanted_stamp(build)
+    except OSError:
+        return False
+
+
+def pick_code() -> tuple[Path, dict]:
+    """The code to run: the newest of this app's own copy and the downloaded updates, or what's
+    installed already when that's as new (an update installed earlier, or this same build)."""
+    best = (HERE, BUILD)
+    for cand in downloaded_updates():
+        if version_key(cand[1]["version"]) > version_key(best[1]["version"]):
+            best = cand
+    installed = read_build(CODE)
+    if installed_ok(installed) and (installed["build_id"] == best[1]["build_id"]
+                                    or version_key(installed["version"]) > version_key(best[1]["version"])):
+        return CODE, installed
+    return best
 
 
 def needs_setup() -> bool:
-    try:
-        return not env_python().is_file() or STAMP.read_text(encoding="utf-8").strip() != wanted_stamp()
-    except OSError:
-        return True
+    return pick_code()[0] != CODE
+
+
+def tidy_updates(current: dict) -> None:
+    """Drop downloaded updates older than what's now installed (keep this one: it's what we'd
+    go back to if a later update fails), and a failure record for an older version."""
+    if not UPDATES.is_dir():
+        return
+    now = version_key(current["version"])
+    for d in UPDATES.iterdir():
+        leftover = d.name.endswith((".tmp", ".zip.part"))  # an interrupted download
+        older = d.is_dir() and not leftover and version_key(d.name) < now
+        if leftover or older:
+            if d.is_dir():
+                shutil.rmtree(d, ignore_errors=True)
+            else:
+                d.unlink(missing_ok=True)
+    if failed_version() and version_key(failed_version()) <= now:
+        FAILED.unlink(missing_ok=True)
 
 
 # --- the setup page --------------------------------------------------------------------------
@@ -168,6 +253,7 @@ class Status:
         self.error = ""
         self.started = time.time()
         self.retry = threading.Event()
+        self.version = BUILD["version"]  # the version being set up / started
         self.last_poll = 0.0  # when the setup page last asked for news (so we know it's showing)
 
     def step(self, key: str, state: str) -> None:
@@ -190,7 +276,7 @@ class Status:
                 self.sent_engine = time.time()
             return json.dumps({"state": self.state, "mode": self.mode, "steps": self.steps, "lines": self.lines,
                                "error": self.error, "engine_url": self.engine_url,
-                               "elapsed": round(time.time() - self.started), "version": BUILD["version"]}).encode()
+                               "elapsed": round(time.time() - self.started), "version": self.version}).encode()
 
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>CBL Stems</title>
@@ -287,12 +373,16 @@ def run_logged(cmd: list[str], status: Status, env: dict | None = None) -> None:
                            "Check the internet connection and press Try again.")
 
 
-def setup(status: Status) -> None:
-    """Copy the code and install Python + packages into SUPPORT."""
+def setup(status: Status, source: Path | None = None, build: dict | None = None) -> None:
+    """Copy the code (this app's own, or a downloaded update) and install Python + packages
+    into SUPPORT."""
+    source, build = source or HERE, build or BUILD
     status.step("copy", "doing")
+    if STAMP.exists():
+        STAMP.unlink()  # first: a half-copied app is never taken for a complete one
     if CODE.exists():
         shutil.rmtree(CODE)
-    shutil.copytree(HERE, CODE, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "uv", "uv.exe"))
+    shutil.copytree(source, CODE, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "uv", "uv.exe", "ready.json"))
     status.step("copy", "done")
 
     status.step("python", "doing")
@@ -303,8 +393,6 @@ def setup(status: Status) -> None:
     cmd = [uv, "sync", "--frozen", "--no-dev", "--python", PYTHON]
     if flavour == "cpu":
         cmd += ["--no-install-package", "torch"]  # the 2.5 GB NVIDIA build: no use without an NVIDIA card
-    if STAMP.exists():
-        STAMP.unlink()
     run_logged(cmd, status, env)
     if flavour == "cpu":
         version = locked_torch_version()
@@ -312,8 +400,56 @@ def setup(status: Status) -> None:
         # PyPI's Windows builds of PyTorch are the CPU ones.
         run_logged([uv, "pip", "install", "--python", str(env_python()), f"torch=={version}",
                     "--index-url", "https://pypi.org/simple"], status, env)
-    STAMP.write_text(wanted_stamp(), encoding="utf-8")
+    STAMP.write_text(wanted_stamp(build), encoding="utf-8")
     status.step("python", "done")
+
+
+def install(status: Status) -> None:
+    """Set up whatever pick_code() chooses. If a downloaded update fails to install, note it
+    (the app says so), and go back to the version before it."""
+    while True:
+        source, build = pick_code()
+        if source == CODE:
+            CURRENT.update(build)
+            return
+        with status.lock:
+            status.version = build["version"]
+        try:
+            setup(status, source, build)
+        except Exception as e:
+            if source.parent != UPDATES:
+                raise
+            log.error("update %s didn't install: %s\n%s", build["version"], e, traceback.format_exc())
+            UPDATES.mkdir(parents=True, exist_ok=True)
+            FAILED.write_text(json.dumps({"version": build["version"], "error": str(e)}), encoding="utf-8")
+            status.line(f"The update to {build['version']} didn't install. Going back to the version you had.")
+            with status.lock:
+                status.steps = [[k, t, "todo"] for k, t, _ in status.steps]
+            continue
+        CURRENT.update(build)
+        tidy_updates(build)
+        return
+
+
+def install_until_done(status: Status) -> None:
+    """install(), showing any problem on the page; its Try again runs it again."""
+    while True:
+        try:
+            install(status)
+            return
+        except Exception as e:
+            log.error("setup failed: %s\n%s", e, traceback.format_exc())
+            with status.lock:
+                status.error = html.escape(str(e))
+                for s in status.steps:
+                    if s[2] == "doing":
+                        s[2] = "failed"
+            status.retry.clear()
+            status.retry.wait()
+            with status.lock:
+                status.error = ""
+                status.steps = [[k, t, "todo"] for k, t, _ in status.steps]
+                status.started = time.time()
 
 
 # --- the engine ------------------------------------------------------------------------------
@@ -379,6 +515,8 @@ def engine_env() -> dict:
         "CBL_STEMS_SETTINGS": str(SETTINGS),
         "CBL_STEMS_LOGS": str(LOGS),
         "CBL_STEMS_PACKAGED": "1",
+        "CBL_STEMS_UPDATES": str(UPDATES),
+        "CBL_STEMS_LAUNCHER_API": str(LAUNCHER_API),
         "PYTHONUNBUFFERED": "1",
         "PYTORCH_ENABLE_MPS_FALLBACK": "1",
     }
@@ -387,7 +525,7 @@ def engine_env() -> dict:
 def run_engine(port: int) -> int:
     """Run the engine until it stops; returns its exit code."""
     out = open(LOGS / "engine.log", "a", encoding="utf-8")
-    out.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} CBL Stems {BUILD['version']} on port {port}\n")
+    out.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} CBL Stems {CURRENT.get('version', BUILD['version'])} on port {port}\n")
     out.flush()
     proc = subprocess.Popen([str(env_python()), "-m", "cbl_stems.cli", "app", "--port", str(port), "--no-browser"],
                             cwd=CODE, env=engine_env(), stdout=out, stderr=subprocess.STDOUT, **no_window())
@@ -574,24 +712,8 @@ def main() -> int:
     RUNNING.write_text(json.dumps({"port": splash.port, "pid": os.getpid()}), encoding="utf-8")
     open_browser(f"http://127.0.0.1:{splash.port}/", port)
 
-    if status.mode == "setup":
-        while True:
-            try:
-                setup(status)
-                break
-            except Exception as e:  # show it on the page; Try again runs setup again
-                log.error("setup failed: %s\n%s", e, traceback.format_exc())
-                with status.lock:
-                    status.error = html.escape(str(e))
-                    for s in status.steps:
-                        if s[2] == "doing":
-                            s[2] = "failed"
-                status.retry.clear()
-                status.retry.wait()
-                with status.lock:
-                    status.error = ""
-                    status.steps = [[k, t, "todo"] for k, t, _ in status.steps]
-                    status.started = time.time()
+    install_until_done(status)  # first start, or an update: copy the code and install packages
+    log.info("running CBL Stems %s", CURRENT.get("version"))
 
     crash_page: SetupServer | None = None
     while True:
@@ -620,7 +742,19 @@ def main() -> int:
         code = result.get("code", 1)
         log.info("engine stopped (exit code %s)", code)
         if code == RESTART_EXIT_CODE:
-            continue  # e.g. a new songs folder: same address, the app's page reloads by itself
+            # e.g. a new songs folder, or an update to install: same address, the app's page
+            # reloads by itself (showing the setup page meanwhile, for an update).
+            if needs_setup():
+                with status.lock:
+                    status.mode, status.state, status.error = "setup", "setup", ""
+                    status.steps = [[k, t, "todo"] for k, t, _ in status.steps]
+                    status.lines, status.started, status.sent_engine = [], time.time(), 0.0
+                page = SetupServer(port, status)
+                try:
+                    install_until_done(status)
+                finally:
+                    page.stop()
+            continue
         if code == 0:
             RUNNING.unlink(missing_ok=True)
             close_app_window()  # Quit pressed (or the window was closed already: nothing to do)

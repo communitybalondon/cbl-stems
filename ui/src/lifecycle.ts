@@ -33,6 +33,16 @@ export async function quitApp(restart = false) {
         window.location.reload();
         return;
       }
+      // Installing an update: the launcher shows its setup page here meanwhile (with progress),
+      // and that page moves to the app by itself when it's up.
+      const s = await fetch("/setup/status", { cache: "no-store" });
+      if (s.ok && (s.headers.get("content-type") ?? "").includes("json")) {
+        const state = (await s.json()) as { mode?: string };
+        if (state.mode === "setup") {
+          window.location.reload();
+          return;
+        }
+      }
     } catch {
       /* not back yet */
     }

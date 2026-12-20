@@ -344,3 +344,14 @@ input.rename { width: 100%; max-width: 360px; }
 .pr-engines-tools { display: flex; align-items: center; gap: 8px; padding: 4px 10px; flex-wrap: wrap; }
 .pr-engine-about { max-width: 520px; }
 .pr-compare { display: inline-flex; align-items: center; gap: 6px; }
+
+/* updates (Updates.tsx) */
+.banner.update-banner { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between;
+  background: #17283a; color: #d3e6fb; border: 1px solid #2b4866; margin: 0 0 12px; }
+.banner.update-banner.error { background: #3b1d1d; color: #fecaca; border-color: #5b2a2a; }
+.update-actions { display: flex; gap: 6px; flex-shrink: 0; align-items: center; }
+.update-notes { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: #b9cde3; }
+.update-notes li { margin: 2px 0; }
+.update-error { margin-top: 4px; opacity: 0.85; }
+button.link-button { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
+button.link-button:hover { color: var(--text); text-decoration: underline; }

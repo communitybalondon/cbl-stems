@@ -22,7 +22,7 @@ Ask Reyffer for the file for your computer. Nothing to type; the first start dow
 
 **Using it:** CBL Stems opens in its own window (an app window from Chrome or Edge; Edge is on every Windows PC; a Mac without Chrome gets a normal browser tab). Songs are kept in `Documents/CBL Stems` (changeable on the Models screen). **To stop it, close its window** (or press **Quit**): it stops 10 seconds later, or when a running separation has finished. To open it again, open the app; if it's already running, that just brings the window back. Prefer a browser tab? Untick *Open in its own window* on the Models screen.
 
-**Updating:** Mac: replace the app in Applications with the new one. Windows: Quit CBL Stems, run the new installer. Songs and models are kept. The first start after an update takes a few seconds longer.
+**Updating:** from 0.9.1 on, CBL Stems checks for new versions by itself (when it starts, then every few hours; click the version number at the top right of the Library to check now). When there is one, the Library shows what's new and an **Update** button; then **Restart now** installs it (a minute or two). If an update fails to install, the app goes back to the version you had and says so. Now and then an update needs the new installer: the banner then links to it. Installing by hand also works: Mac: replace the app in Applications with the new one. Windows: Quit CBL Stems, run the new installer. Songs and models are kept either way.
 
 **Uninstalling:** Mac: delete the app; the setup and models are in `~/Library/Application Support/CBL Stems` (several GB). Windows: Settings > Apps > CBL Stems > Uninstall (it asks whether to delete the setup and models too). Your songs folder is never deleted.
 
@@ -113,7 +113,13 @@ Models live in `data/models`. The whole `data/` folder is ignored by git. Keep a
    uv run python packaging/build.py --mac      # or just one
    ```
    It checks that `uv.lock` matches `pyproject.toml`, downloads the `uv` tool for each platform (checksum checked), and writes `dist/CBL-Stems-<version>-mac.zip` and `dist/CBL-Stems-<version>-windows-setup.exe`. `dist/` and `build/` are ignored by git.
-4. Share the two files (Drive, WhatsApp...). The repo stays private.
+4. Publish it, so the installed apps offer it as an update (and the installers have a download link):
+   ```bash
+   uv run python packaging/release.py
+   ```
+   It signs the update with the release key and publishes the update package, the two installers and `latest.json` as a release of the public repo [communitybalondon/cbl-stems-releases](https://github.com/communitybalondon/cbl-stems-releases), using GitHub's `gh` tool (`gh auth login` once). The code repo stays private; the releases repo holds only these files.
+
+The **release key** is made once with `uv run python packaging/release.py keygen` on the computer that publishes: the secret half stays in `~/.config/cbl-stems/release-key` (back it up, e.g. in a password manager; never share or commit it), the public half goes into `src/cbl_stems/update_key.txt` and is built into the app. The apps install only updates signed with it. Each version needs a section in `packaging/release-notes.md` (the app shows it next to Update); the build refuses to run without one.
 
 How it works: the app contains only `uv`, the code and a launcher (`packaging/launcher.py`). On first start the launcher copies the code to the app's own folder, has uv install Python 3.13 and the packages from `uv.lock` (showing the progress in the browser), then starts the engine with the songs in `Documents/CBL Stems` and the models in the app's folder (`~/Library/Application Support/CBL Stems` or `%LOCALAPPDATA%\CBL Stems`). Logs are in `logs/` there.
 

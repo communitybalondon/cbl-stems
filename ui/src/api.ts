@@ -224,6 +224,25 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 
 const enc = encodeURIComponent;
 
+/** The packaged app's updates (src/cbl_stems/updates.py). */
+export type UpdateStatus = {
+  enabled: boolean;
+  why_not: string;
+  current: string;
+  checking: boolean;
+  checked_at: number | null;
+  error: string;
+  available: boolean;
+  latest: string | null;
+  notes: string;
+  date: string;
+  needs_installer: boolean; // this update needs the new installer (a newer launcher)
+  installer_url: string;
+  releases_page: string;
+  download: { state: "idle" | "downloading" | "ready" | "failed"; done: number; total: number; error: string };
+  failed: { version: string; error: string } | null; // an update that didn't install at the last restart
+};
+
 export const api = {
   info: () => call<EngineInfo>("GET", "/api/info"),
   songs: () => call<Song[]>("GET", "/api/songs"),
@@ -242,6 +261,10 @@ export const api = {
   addModel: (body: object) => call<{ job: number }>("POST", "/api/models", body),
   discardUpload: (token: string) => call<{ ok: boolean }>("DELETE", `/api/models/upload/${enc(token)}`),
   settings: () => call<Settings>("GET", "/api/settings"),
+  updateStatus: () => call<UpdateStatus>("GET", "/api/update"),
+  checkForUpdate: () => call<UpdateStatus>("POST", "/api/update/check"),
+  installUpdate: () => call<UpdateStatus>("POST", "/api/update/install"),
+  forgetFailedUpdate: () => call<UpdateStatus>("POST", "/api/update/forget-failed"),
   quit: (restart = false) => call<{ ok: boolean }>("POST", "/api/quit", { restart }),
   claimPage: (page: string) => call<{ ok: boolean }>("POST", "/api/pages/claim", { page }),
   saveSettings: (changes: Partial<Settings>) => call<Settings>("PUT", "/api/settings", changes),
