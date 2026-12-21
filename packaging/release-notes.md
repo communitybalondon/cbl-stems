@@ -4,6 +4,13 @@ What each version brings, in a few lines: the app shows the section for the vers
 next to its Update button. packaging/build.py copies the section into dist/ and refuses to
 build without one. Newest first.
 
+## 0.9.4
+
+- Find notes now uses MuScriptor (medium) for piano, guitar, bass and vocals; "other" stays on Basic Pitch.
+  Songs whose notes were found before keep showing them until you press Find again or pick an engine.
+- If MuScriptor can't run on a computer (no Hugging Face sign-in, licence not accepted, offline), those stems use
+  Basic Pitch instead, and the job says so.
+
 ## 0.9.3
 
 - Controls sit next to what they change: each stem lane has a 🎹 button that opens its notes in the piano roll.

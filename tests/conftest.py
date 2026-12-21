@@ -10,6 +10,15 @@ SR = 44100
 STEMS = ["bass", "drums", "other", "vocals"]
 
 
+@pytest.fixture(autouse=True)
+def basic_pitch_only(monkeypatch):
+    """Tests find notes with Basic Pitch unless they say otherwise (the real defaults would
+    download MuScriptor); test_note_engines checks the defaults themselves."""
+    from cbl_stems import note_engines
+
+    monkeypatch.setattr(note_engines, "STEM_DEFAULTS", {})
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("CBL_STEMS_HOME", str(tmp_path / "data"))

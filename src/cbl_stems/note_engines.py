@@ -61,7 +61,16 @@ ENGINES: dict[str, dict] = {
         "size_mb": 1228,
     },
 }
-DEFAULT = "basic_pitch"
+DEFAULT = "basic_pitch"   # the fallback: runs everywhere, nothing to download
+# What "Find notes" uses for each stem (owner, 21 Dec 2026: MuScriptor medium sounded best on piano,
+# guitar, bass and vocals; it finds almost nothing in "other"). If it can't run on a computer
+# (no Hugging Face access, offline, an error), that stem falls back to Basic Pitch.
+STEM_DEFAULTS = {"piano": "muscriptor-medium", "guitar": "muscriptor-medium",
+                 "bass": "muscriptor-medium", "vocals": "muscriptor-medium"}
+
+
+def default_for(stem: str) -> str:
+    return STEM_DEFAULTS.get(stem, DEFAULT)
 
 # MuScriptor's instrument groups per stem (None: let it decide).
 MUSCRIPTOR_INSTRUMENTS: dict[str, list[str] | None] = {

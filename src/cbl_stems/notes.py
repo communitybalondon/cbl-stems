@@ -176,17 +176,20 @@ def found_engines(slug: str) -> dict[str, list[str]]:
 
 
 def transcribe(slug: str, stems: list[str] | None = None, run: str | None = None, *,
-               engine: str = "basic_pitch", device: str = "auto",
+               engine: str = "auto", device: str = "auto",
                progress: Callable[[float], None] | None = None,
                should_cancel: Callable[[], bool] | None = None,
                log: Callable[[str], None] = print) -> list[str]:
     """Find the notes of the given stems (default: every pitched stem the engine does) with
-    one engine (note_engines.py). Returns the stems done."""
+    one engine (note_engines.py), or with "auto" each stem's default engine
+    (note_engines.STEM_DEFAULTS), falling back to Basic Pitch where that can't run.
+    Returns the stems done."""
     from . import note_engines
 
     chosen = _run_for(slug, run)
     todo = [s for s in (stems or pitched_stems(chosen["stems"])) if s in chosen["stems"] and s not in NOT_PITCHED]
-    if engine != "basic_pitch":
+    auto = engine == "auto"
+    if not auto and engine != "basic_pitch":
         if stems is None:
             todo = [s for s in todo if engine in note_engines.for_stem(s)]
         elif any(engine not in note_engines.for_stem(s) for s in todo):
@@ -196,39 +199,44 @@ def transcribe(slug: str, stems: list[str] | None = None, run: str | None = None
         raise RuntimeError("No pitched stems to look at.")
     out_dir = notes_dir(slug)
     out_dir.mkdir(exist_ok=True)
+    from .separate import Cancelled
+
+    unusable: set[str] = set()   # auto: engines that failed once here (don't try them for every stem)
     for k, stem in enumerate(todo):
         if should_cancel and should_cancel():
-            from .separate import Cancelled
             raise Cancelled()
         step = (lambda f, k=k: progress and progress((k + f * 0.95) / len(todo)))
-        if engine == "basic_pitch":
+        use = note_engines.default_for(stem) if auto else engine
+        if use in unusable:
+            use = "basic_pitch"
+        if use != "basic_pitch":
+            try:
+                notes, info = _with_engine(use, slug, chosen["name"], stem, device, log, step, should_cancel)
+            except Cancelled:
+                raise
+            except Exception as e:
+                if not auto:
+                    raise
+                unusable.add(use)
+                log(f"{note_engines.ENGINES[use]['name']} couldn't run here ({e}). Using Basic Pitch instead.")
+                use = "basic_pitch"
+        if use == "basic_pitch":
             log(f"Finding the {stem} notes")
             audio = audio_io.load(library.stem_file(slug, chosen["name"], stem), 22050, 2).mean(axis=0)
             notes = detect(audio, stem, progress=lambda f: step(f * 0.6))
             info = {"method": METHOD, "settings": SETTINGS.get(stem, DEFAULT_SETTINGS)}
-        else:
-            from . import devices
-
-            log(f"Finding the {stem} notes with {note_engines.ENGINES[engine]['name']}")
-            notes, info = note_engines.find(engine, stem, library.stem_file(slug, chosen["name"], stem),
-                                            devices.pick(device or "auto"), log=log, progress=step,
-                                            should_cancel=should_cancel)
-            cfg = SETTINGS.get(stem, DEFAULT_SETTINGS)   # the same clean-up as Basic Pitch's
-            if cfg.get("mono"):
-                notes = one_at_a_time(notes)
-            if cfg.get("legato"):
-                notes = join_legato(notes)
+        engine_used = use
         data = {
             "version": 1,
             "stem": stem,
-            "engine": engine,
+            "engine": engine_used,
             "run": chosen["name"],
             "start": chosen.get("start", 0.0),     # an excerpt run starts later in the song
             **info,
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "notes": notes,
         }
-        path = notes_file(slug, stem, engine)
+        path = notes_file(slug, stem, engine_used)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
         if progress:
@@ -236,16 +244,39 @@ def transcribe(slug: str, stems: list[str] | None = None, run: str | None = None
     return todo
 
 
+def _with_engine(engine, slug, run_name, stem, device, log, step, should_cancel):
+    """A stem's notes with one of note_engines' models, with Basic Pitch's clean-up."""
+    from . import devices, note_engines
+
+    log(f"Finding the {stem} notes with {note_engines.ENGINES[engine]['name']}")
+    notes, info = note_engines.find(engine, stem, library.stem_file(slug, run_name, stem),
+                                    devices.pick(device or "auto"), log=log, progress=step,
+                                    should_cancel=should_cancel)
+    cfg = SETTINGS.get(stem, DEFAULT_SETTINGS)   # the same clean-up as Basic Pitch's
+    if cfg.get("mono"):
+        notes = one_at_a_time(notes)
+    if cfg.get("legato"):
+        notes = join_legato(notes)
+    return notes, info
+
+
+def shown_engine(slug: str, stem: str) -> str | None:
+    """The engine whose notes a stem shows: the song's choice, else the stem's default, else
+    Basic Pitch, else whatever there is (only ones that have notes for it)."""
+    from . import note_engines
+
+    found = found_engines(slug).get(stem, [])
+    for e in (choices(slug).get(stem), note_engines.default_for(stem), "basic_pitch"):
+        if e and e in found:
+            return e
+    return found[0] if found else None
+
+
 def read(slug: str, stem: str, engine: str | None = None) -> dict | None:
-    """A stem's notes from one engine; engine None = the one chosen for the song (falling back
-    to Basic Pitch's, so the chord finder and MIDI export always have something)."""
+    """A stem's notes from one engine; engine None = the one it shows (shown_engine), so the
+    chord finder and MIDI export use the same notes as the piano roll."""
     if engine is None:
-        wanted = choices(slug).get(stem)
-        if wanted and wanted != "basic_pitch":
-            found = read(slug, stem, wanted)
-            if found:
-                return found
-        engine = "basic_pitch"
+        engine = shown_engine(slug, stem) or "basic_pitch"
     p = notes_file(slug, stem, engine)
     if not p.is_file():
         return None

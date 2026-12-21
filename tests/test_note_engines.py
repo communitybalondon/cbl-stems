@@ -50,6 +50,45 @@ def test_engines_side_by_side_and_the_choice(song, fake_engines):
     assert notes.available(song) == ["bass"]
 
 
+def test_each_stem_uses_its_default_engine_and_falls_back(song, fake_engines, monkeypatch):
+    monkeypatch.setattr(note_engines, "STEM_DEFAULTS", {"bass": "muscriptor-small", "vocals": "muscriptor-small"})
+    assert sorted(notes.transcribe(song)) == ["bass", "other", "vocals"]          # auto
+    assert notes.found_engines(song) == {"bass": ["muscriptor-small"], "other": ["basic_pitch"],
+                                         "vocals": ["muscriptor-small"]}
+    assert notes.read(song, "bass")["engine"] == "muscriptor-small"            # shown: the default
+    notes.transcribe(song, ["bass"], engine="basic_pitch")
+    assert notes.read(song, "bass")["engine"] == "muscriptor-small"            # the default still wins...
+    notes.choose(song, "bass", "basic_pitch")
+    assert notes.read(song, "bass")["engine"] == "basic_pitch"                 # ...until one is chosen
+
+    calls = []
+
+    def no_access(engine, stem, *a, **k):
+        calls.append(stem)
+        raise RuntimeError("MuScriptor's licence needs accepting on Hugging Face")
+
+    monkeypatch.setattr(note_engines, "find", no_access)
+    logged = []
+    assert notes.transcribe(song, ["vocals", "bass"], log=logged.append) == ["vocals", "bass"]
+    assert calls == ["vocals"]                                                  # tried once, not per stem
+    assert any("Using Basic Pitch instead" in line for line in logged)
+    assert notes.read(song, "vocals", "basic_pitch") and notes.read(song, "bass", "basic_pitch")
+    with pytest.raises(RuntimeError, match="licence"):                          # asked for by name: no fallback
+        notes.transcribe(song, ["vocals"], engine="muscriptor-small")
+
+
+def test_the_owners_defaults():
+    import importlib
+
+    fresh = importlib.reload(note_engines)  # the module as shipped, not the tests' Basic Pitch-only patch
+    try:
+        assert {s: fresh.default_for(s) for s in ("piano", "guitar", "bass", "vocals", "other")} == {
+            "piano": "muscriptor-medium", "guitar": "muscriptor-medium", "bass": "muscriptor-medium",
+            "vocals": "muscriptor-medium", "other": "basic_pitch"}
+    finally:
+        importlib.reload(note_engines)
+
+
 def test_endpoints_and_job(song, fake_engines):
     from cbl_stems.server import create_app
 

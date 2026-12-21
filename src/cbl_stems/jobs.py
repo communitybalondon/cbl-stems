@@ -88,7 +88,7 @@ def real_work(job: Job, progress, should_cancel, log) -> str:
     if job.kind == "notes":
         from . import notes
 
-        engine = (job.payload or {}).get("engine") or "basic_pitch"
+        engine = (job.payload or {}).get("engine") or "auto"   # auto: each stem's default engine
         notes.transcribe(job.slug, job.stems, engine=engine, device=job.device, progress=progress,
                          should_cancel=should_cancel, log=log)
         return ""

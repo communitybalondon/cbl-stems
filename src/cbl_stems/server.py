@@ -97,7 +97,7 @@ class JobRequest(Strict):
     language: str | None = None  # lyrics only
     device: str | None = None    # None = the device chosen in Settings
     stems: list[str] | None = None
-    engine: str | None = None    # notes only: which note engine (note_engines.py; default Basic Pitch)
+    engine: str | None = None    # notes only: which note engine (note_engines.py; default: each stem's own)
 
 
 class FileRef(Strict):
@@ -597,7 +597,9 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
             "available": nt.available(slug),
             "pitched": nt.pitched_stems(run["stems"]) if run else [],
             "engines": nt.found_engines(slug),          # {stem: engines with notes}
-            "chosen": nt.choices(slug),                 # {stem: engine shown}
+            # {stem: engine shown}: the song's choice, else the stem's default, else Basic Pitch
+            "chosen": {s: e for s in nt.found_engines(slug) if (e := nt.shown_engine(slug, s))},
+            "defaults": {s: ne.default_for(s) for s in (nt.pitched_stems(run["stems"]) if run else [])},
             "catalogue": [{"id": e, "name": i["name"], "stems": i["stems"], "about": i["about"],
                            "size_mb": i["size_mb"], "ready": ne.ready(e)} for e, i in ne.ENGINES.items()],
         }
