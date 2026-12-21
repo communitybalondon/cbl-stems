@@ -224,6 +224,10 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 
 const enc = encodeURIComponent;
 
+/** Note engines that need Hugging Face access (MuScriptor): Models > Note engines. */
+export type GatedEngine = { id: string; name: string; size_mb: number; ready: boolean; from_file: boolean; page: string };
+export type GatedEngines = { engines: GatedEngine[]; conditions: string[]; signed_in: boolean };
+
 /** The packaged app's updates (src/cbl_stems/updates.py). */
 export type UpdateStatus = {
   enabled: boolean;
@@ -296,6 +300,12 @@ export const api = {
   importFile(file: File, onProgress: (frac: number) => void): Promise<Song> {
     return upload<Song>("/api/songs", file, onProgress);
   },
+  noteEngines: () => call<GatedEngines>("GET", "/api/note-engines"),
+  addNoteEngineFile(file: File, onProgress: (frac: number) => void): Promise<{ added: string; engines: GatedEngine[] }> {
+    return upload(`/api/note-engines/file?accepted=true`, file, onProgress);
+  },
+  saveHfToken: (token: string) =>
+    call<{ signed_in: boolean; user: string; access: Record<string, boolean> }>("POST", "/api/hf-token", { token }),
   uploadModelFile(file: File, token: string | null, onProgress: (frac: number) => void): Promise<UploadedFile> {
     return upload<UploadedFile>(`/api/models/upload${token ? `?token=${enc(token)}` : ""}`, file, onProgress);
   },

@@ -4,6 +4,11 @@ What each version brings, in a few lines: the app shows the section for the vers
 next to its Update button. packaging/build.py copies the section into dist/ and refuses to
 build without one. Newest first.
 
+## 0.9.5
+
+- Models > Note engines: get MuScriptor without the Terminal. Either add the copy from the church's shared folder
+  (it's checked before it's used), or paste a Hugging Face access token. Both ask you to accept MuScriptor's conditions.
+
 ## 0.9.4
 
 - Find notes now uses MuScriptor (medium) for piano, guitar, bass and vocals; "other" stays on Basic Pitch.

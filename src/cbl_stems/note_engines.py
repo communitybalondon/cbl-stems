@@ -80,6 +80,24 @@ MUSCRIPTOR_INSTRUMENTS: dict[str, list[str] | None] = {
     "vocals": ["voice"],
     "other": None,
 }
+# The exact weight files (from the owner's Hugging Face downloads, 21 Dec 2026), so a copy shared in
+# the church (Models > Note engines > Add from a file) is checked before it's used.
+MUSCRIPTOR_FILES = {
+    "small": {"sha256": "bbd482c786b895cf7d8f44185073d951adae2ebb8a66f82ca84cd1f84569549c", "bytes": 411888600,
+              "config": {"model_type": "muscriptor", "variant": "small", "dim": 768, "num_heads": 12,
+                         "num_layers": 14, "card": 1393}},
+    "medium": {"sha256": "ac80adbdf85d87231735fd948af7013441c0afced316c4e9067fd5d8a7fb97ec", "bytes": 1228144472,
+               "config": {"model_type": "muscriptor", "variant": "medium", "dim": 1024, "num_heads": 16,
+                          "num_layers": 24, "card": 1395}},
+}
+MUSCRIPTOR_PAGE = "https://huggingface.co/MuScriptor/muscriptor-{size}"
+# What each person agrees to (the Hugging Face page's conditions, in short; full text on that page).
+MUSCRIPTOR_CONDITIONS = [
+    "The weights are for non-commercial use (CC BY-NC 4.0), provided mainly for research.",
+    "They come as they are, without any warranty.",
+    "Only transcribe music you have the rights to (for example songs your church is licensed to use).",
+    "You are responsible for your use, and agree to hold Mirelo and Kyutai harmless for it.",
+]
 MUSCRIPTOR_REVISIONS = {   # pinned Hugging Face commits (the owner's downloads, 20 Dec 2026)
     "small": "8c127f603b807520fa465c838e9bfee8a91ada4e",
     "medium": "f32236969308476e01fd3aae67357de5feb05a2d",
@@ -111,7 +129,17 @@ def ready(engine: str) -> bool:
     return False
 
 
+def _muscriptor_local(size: str) -> Path | None:
+    """A copy added from a file (checked when it was added)."""
+    d = weights_dir() / f"muscriptor-{size}"
+    w = d / "model.safetensors"
+    return w if w.is_file() and (d / "config.json").is_file() and (d / "checked").is_file() else None
+
+
 def _muscriptor_cached(size: str) -> Path | None:
+    local = _muscriptor_local(size)
+    if local:
+        return local
     try:
         from huggingface_hub import try_to_load_from_cache
     except ImportError:
@@ -238,8 +266,80 @@ def _muscriptor_weights(size: str, log: Callable[[str], None]) -> Path:
         return Path(hf_hub_download(repo, "model.safetensors", revision=MUSCRIPTOR_REVISIONS[size]))
     except (GatedRepoError, RepositoryNotFoundError) as e:
         raise RuntimeError(
-            f"MuScriptor's weights need a Hugging Face login: accept the licence at "
-            f"https://huggingface.co/{repo}, then run `uvx hf auth login` in Terminal once.") from e
+            f"MuScriptor's weights need a Hugging Face sign-in: in Models > Note engines, accept the conditions "
+            f"at https://huggingface.co/{repo} and paste an access token, or add the file shared in the church folder.") from e
+
+
+def add_muscriptor_file(source, name: str = "") -> str:
+    """Install a MuScriptor weights file (e.g. from the church's shared folder): which size it is
+    is told by its SHA-256. `source` is a file object (read in chunks). Returns the size."""
+    import hashlib
+    import json
+    import shutil
+
+    weights_dir().mkdir(parents=True, exist_ok=True)
+    tmp = weights_dir() / ".muscriptor-upload.part"
+    h = hashlib.sha256()
+    total = 0
+    with open(tmp, "wb") as out:
+        while chunk := source.read(4 << 20):
+            h.update(chunk)
+            total += len(chunk)
+            out.write(chunk)
+    size = next((s for s, f in MUSCRIPTOR_FILES.items() if f["sha256"] == h.hexdigest() and f["bytes"] == total), None)
+    if size is None:
+        tmp.unlink(missing_ok=True)
+        raise ValueError(f"{name or 'That file'} isn't MuScriptor small or medium (it doesn't match their checksums). "
+                         "Use the model.safetensors file shared in the church folder.")
+    d = weights_dir() / f"muscriptor-{size}"
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
+    tmp.replace(d / "model.safetensors")
+    (d / "config.json").write_text(json.dumps(MUSCRIPTOR_FILES[size]["config"]), encoding="utf-8")
+    (d / "checked").write_text(h.hexdigest(), encoding="utf-8")
+    return size
+
+
+def hf_status() -> dict:
+    """Is this computer signed in to Hugging Face (a saved token), and as whom."""
+    try:
+        from huggingface_hub import get_token
+    except ImportError:
+        return {"signed_in": False}
+    return {"signed_in": bool(get_token())}
+
+
+def save_hf_token(token: str) -> dict:
+    """Check a Hugging Face access token, save it like `hf auth login` does, and say which
+    MuScriptor sizes it can download (each needs its conditions accepted on Hugging Face)."""
+    from huggingface_hub import HfApi, login
+    from huggingface_hub.errors import GatedRepoError, HfHubHTTPError, RepositoryNotFoundError
+
+    token = token.strip()
+    if not token.startswith("hf_"):
+        raise ValueError("That doesn't look like a Hugging Face access token (they start with hf_).")
+    api = HfApi(token=token)
+    try:
+        user = api.whoami()["name"]
+    except HfHubHTTPError as e:
+        raise ValueError("Hugging Face didn't accept that token. Make a new one (Read access) and paste it again.") from e
+    login(token=token, add_to_git_credential=False, skip_if_logged_in=False)
+    access = {}
+    for size in MUSCRIPTOR_FILES:
+        try:
+            api.auth_check(f"MuScriptor/muscriptor-{size}")
+            access[size] = True
+        except (GatedRepoError, RepositoryNotFoundError):
+            access[size] = False
+    return {"signed_in": True, "user": user, "access": access}
+
+
+def gated_info() -> list[dict]:
+    """The MuScriptor sizes: ready here or not, and how to get them (Models > Note engines)."""
+    return [{"id": f"muscriptor-{s}", "name": ENGINES[f"muscriptor-{s}"]["name"], "size_mb": ENGINES[f"muscriptor-{s}"]["size_mb"],
+             "ready": ready(f"muscriptor-{s}"), "from_file": _muscriptor_local(s) is not None,
+             "page": MUSCRIPTOR_PAGE.format(size=s)} for s in MUSCRIPTOR_FILES]
 
 
 # --- one engine on one stem ------------------------------------------------------------------

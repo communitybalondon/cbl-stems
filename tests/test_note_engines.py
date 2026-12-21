@@ -148,3 +148,36 @@ def test_muscriptor_vocabulary_has_our_stems():
 
     for names in note_engines.MUSCRIPTOR_INSTRUMENTS.values():
         assert names is None or all(n in MT3_FULL_PLUS_GROUP_NAMES for n in names)
+
+
+def test_muscriptor_from_a_shared_file(home, monkeypatch, tmp_path):
+    """Models > Note engines > Add from a file: told apart by checksum, checked, then used."""
+    import hashlib
+    import io
+
+    from cbl_stems.server import create_app
+
+    monkeypatch.setenv("CBL_STEMS_MODELS", str(tmp_path / "models"))
+    data = b"pretend weights" * 1000
+    monkeypatch.setitem(note_engines.MUSCRIPTOR_FILES, "small", {
+        **note_engines.MUSCRIPTOR_FILES["small"], "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)})
+    c = TestClient(create_app(JobManager(run_fn=lambda *a: "")))
+    info = c.get("/api/note-engines").json()
+    assert [e["id"] for e in info["engines"]] == ["muscriptor-small", "muscriptor-medium"] and info["conditions"]
+    up = {"file": ("model.safetensors", io.BytesIO(data))}
+    assert c.post("/api/note-engines/file", files=up).status_code == 400          # conditions not accepted
+    bad = c.post("/api/note-engines/file?accepted=true", files={"file": ("x.safetensors", io.BytesIO(b"nope"))})
+    assert bad.status_code == 400 and "isn't MuScriptor" in bad.json()["detail"]
+    r = c.post("/api/note-engines/file?accepted=true", files={"file": ("model.safetensors", io.BytesIO(data))})
+    assert r.status_code == 200 and r.json()["added"] == "muscriptor-small"
+    small = next(e for e in r.json()["engines"] if e["id"] == "muscriptor-small")
+    assert small["ready"] and small["from_file"]
+    folder = tmp_path / "models" / "notes" / "muscriptor-small"
+    assert json.loads((folder / "config.json").read_text())["variant"] == "small"
+    assert note_engines._muscriptor_weights("small", print) == folder / "model.safetensors"   # no download
+    assert not list((tmp_path / "models" / "notes").glob(".*part"))
+
+
+def test_a_bad_token_is_refused():
+    with pytest.raises(ValueError, match="hf_"):
+        note_engines.save_hf_token("not-a-token")

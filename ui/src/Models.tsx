@@ -6,6 +6,7 @@ import {
   type EngineInfo,
   type Job,
   type ModelList,
+  type GatedEngines,
   type ModelStatus,
   type UploadedFile,
   type VerifyResult,
@@ -206,6 +207,8 @@ export default function Models({ info, jobs, onInfoChanged }: Props) {
           );
         })}
       </div>
+
+      <NoteEngines />
 
       <p className="hint">
         New models come out often (most as a <code>.ckpt</code> + <code>.yaml</code> pair on Hugging Face). Add one with{" "}
@@ -525,4 +528,167 @@ function niceName(file: string): string {
     .replace(/^config_?/i, "")
     .replace(/[_-]+/g, " ")
     .trim();
+}
+
+// --- Note engines: MuScriptor (gated on Hugging Face) ------------------------------------------
+function NoteEngines() {
+  const [data, setData] = useState<GatedEngines | null>(null);
+  const [accepted, setAccepted] = useState(false);
+  const [uploading, setUploading] = useState<{ name: string; frac: number } | null>(null);
+  const [token, setToken] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
+  const load = useCallback(() => {
+    api.noteEngines().then(setData, (e) => setError(String(e.message ?? e)));
+  }, []);
+  useEffect(load, [load]);
+  if (!data) return null;
+  const missing = data.engines.filter((e) => !e.ready);
+  const medium = data.engines.find((e) => e.id === "muscriptor-medium");
+
+  async function addFile(f: File) {
+    setError("");
+    setMessage("");
+    setUploading({ name: f.name, frac: 0 });
+    try {
+      const res = await api.addNoteEngineFile(f, (frac) => setUploading({ name: f.name, frac }));
+      const name = res.engines.find((e) => e.id === res.added)?.name ?? res.added;
+      setMessage(`${name} added: it's checked and ready.`);
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setUploading(null);
+    }
+  }
+
+  async function saveToken() {
+    setError("");
+    setMessage("");
+    try {
+      const r = await api.saveHfToken(token);
+      setToken("");
+      const ok = Object.entries(r.access).filter(([, v]) => v).map(([k]) => k);
+      setMessage(
+        ok.length
+          ? `Signed in to Hugging Face as ${r.user}. MuScriptor ${ok.join(" and ")} will download the first time it's used.`
+          : `Signed in as ${r.user}, but the conditions aren't accepted yet: open the MuScriptor page(s), accept, then try again.`,
+      );
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  return (
+    <section className="settings-box note-engines">
+      <h2>Note engines</h2>
+      <p className="hint">
+        <strong>MuScriptor</strong> finds the notes for piano, guitar, bass and vocals. Its makers ask each person to accept
+        its conditions, so it isn't downloaded for you: get it in one of the two ways below. Until then the piano roll uses
+        Basic Pitch.
+      </p>
+      <ul className="engine-status">
+        {data.engines.map((e) => (
+          <li key={e.id}>
+            <strong>{e.name}</strong> ({e.size_mb} MB):{" "}
+            {e.ready ? (
+              <span className="ok-text">ready{e.from_file ? " (added from a file)" : ""}</span>
+            ) : (
+              <span className="muted">not on this computer</span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {missing.length > 0 && (
+        <>
+          <div className="conditions">
+            <div className="small-text">MuScriptor's conditions, in short:</div>
+            <ul className="small-text">
+              {data.conditions.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+            <label className="check-line">
+              <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />I accept
+              MuScriptor's conditions (full text on its{" "}
+              <a href={medium?.page} target="_blank" rel="noreferrer">
+                Hugging Face page
+              </a>
+              ).
+            </label>
+          </div>
+          <div className="engine-way">
+            <h3>1. From the church's shared copy</h3>
+            <p className="hint">
+              Download <code>muscriptor-medium.safetensors</code> from the church's shared Google Drive folder, then add it
+              here. It's checked before it's used.
+            </p>
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".safetensors"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) void addFile(f);
+              }}
+            />
+            <button className="primary" disabled={!accepted || !!uploading} onClick={() => fileInput.current?.click()}>
+              Add from a file…
+            </button>
+            {uploading && (
+              <span className="muted small-text">
+                {" "}
+                Adding {uploading.name}… {Math.round(uploading.frac * 100)}%
+              </span>
+            )}
+          </div>
+          <div className="engine-way">
+            <h3>2. From Hugging Face</h3>
+            <ol className="hint">
+              <li>
+                Make a free account at{" "}
+                <a href="https://huggingface.co/join" target="_blank" rel="noreferrer">
+                  huggingface.co
+                </a>
+                .
+              </li>
+              <li>
+                Open the{" "}
+                <a href={medium?.page} target="_blank" rel="noreferrer">
+                  MuScriptor medium page
+                </a>{" "}
+                and accept its conditions there.
+              </li>
+              <li>
+                Make an access token (<em>Read</em> is enough) at{" "}
+                <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noreferrer">
+                  huggingface.co/settings/tokens
+                </a>{" "}
+                and paste it here:
+              </li>
+            </ol>
+            <div className="token-row">
+              <input
+                type="password"
+                placeholder="hf_…"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                autoComplete="off"
+              />
+              <button disabled={!accepted || !token.trim()} onClick={() => void saveToken()}>
+                Sign in
+              </button>
+              {data.signed_in && <span className="muted small-text">This computer is signed in to Hugging Face already.</span>}
+            </div>
+          </div>
+        </>
+      )}
+      {message && <div className="ok-text small-text">{message}</div>}
+      {error && <div className="error-text">{error}</div>}
+    </section>
+  );
 }

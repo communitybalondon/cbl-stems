@@ -54,7 +54,7 @@ src/cbl_stems/
   chord_engines.py the trained chord finders (Jiang, BTC): weights download (pinned commits + SHA-256),
                   full mix -> per-frame chord scores -> Viterbi with changes only on beats; names
   chord_models/   Jiang 2019 (jiang/, MIT, commit 481f4ce) and BTC (btc/, MIT, commit 2682317), inference code only
-  note_engines.py note engines for the piano roll (M7): Basic Pitch (notes.py), Transkun (piano), MuScriptor
+  note_engines.py note engines for the piano roll (M7); MuScriptor from a shared file or an HF token (0.9.5): Basic Pitch (notes.py), Transkun (piano), MuScriptor
                   small/medium; notes/<engine>/<stem>.json next to Basic Pitch's notes/<stem>.json, choice per
                   stem in notes/choice.json
   note_models/    Transkun 2.0.1 (transkun/, MIT) and MuScriptor 0.4.0 (muscriptor/, code MIT, weights CC BY-NC),

@@ -377,3 +377,14 @@ button.toggle.roll { font-size: 13px; font-weight: 400; }
 .pr-tools { flex-wrap: wrap; row-gap: 6px; }
 /* menus as wide as the choice shown, not the longest one (Chrome/Edge; elsewhere capped) */
 .stem-chip-group .chip-engine, .pr-compare select, .chords-from.compact select { field-sizing: content; max-width: 170px; }
+
+/* Models > Note engines (0.9.5) */
+.note-engines h2 { margin: 0 0 6px; font-size: 16px; }
+.note-engines h3 { margin: 12px 0 4px; font-size: 14px; }
+.engine-status { margin: 4px 0 8px; padding-left: 18px; }
+.conditions { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+.conditions ul { margin: 4px 0 8px; padding-left: 18px; }
+.engine-way { margin-top: 6px; }
+.engine-way ol { margin: 2px 0 6px; padding-left: 18px; }
+.token-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.token-row input { width: 320px; }

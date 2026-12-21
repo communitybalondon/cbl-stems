@@ -141,6 +141,10 @@ class PitchRequest(Strict):
     skip: list[str] = []        # stems left at their own pitch (the drums, with "Drums keep pitch")
 
 
+class HfToken(Strict):
+    token: str
+
+
 class NoteEngineChoice(Strict):
     engine: str
 
@@ -435,6 +439,38 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
             return out
         except ValueError as e:
             raise HTTPException(400, str(e))
+
+    # --- note engines that need Hugging Face access (MuScriptor) ---
+    @app.get("/api/note-engines")
+    def note_engines_info():
+        from . import note_engines as ne
+
+        return {"engines": ne.gated_info(), "conditions": ne.MUSCRIPTOR_CONDITIONS, **ne.hf_status()}
+
+    @app.post("/api/note-engines/file")
+    def note_engine_file(file: UploadFile, accepted: bool = False):
+        """MuScriptor's weights from a file (e.g. the church's shared copy); the person accepts
+        its conditions first. Which size it is comes from its checksum."""
+        from . import note_engines as ne
+
+        if not accepted:
+            raise HTTPException(400, "Accept MuScriptor's conditions first.")
+        try:
+            size = ne.add_muscriptor_file(file.file, file.filename or "")
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"added": f"muscriptor-{size}", "engines": ne.gated_info()}
+
+    @app.post("/api/hf-token")
+    def hf_token(req: HfToken):
+        from . import note_engines as ne
+
+        try:
+            return ne.save_hf_token(req.token)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except OSError as e:
+            raise HTTPException(400, f"Couldn't reach Hugging Face ({e}).") from e
 
     @app.post("/api/models/config-link")
     def config_from_link(req: ConfigLink):
