@@ -27,6 +27,7 @@ import {
   type StemSettings,
 } from "./api";
 import CifraPanel from "./CifraPanel";
+import ScorePanel from "./ScorePanel";
 import ExportDialog from "./ExportDialog";
 import PianoRoll from "./PianoRoll";
 import { Player, computePeaks, dbToGain, type Loop } from "./player";
@@ -1125,6 +1126,19 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
         chordsControl={chordsControl}
         focus={rollFocus}
       />
+
+      {analysis && (
+        <ScorePanel
+          slug={slug}
+          jobs={jobs}
+          stems={run.stems}
+          position={position}
+          offset={run.start || 0}
+          transpose={practice.transpose}
+          metre={practice.metre}
+          onSeek={seek}
+        />
+      )}
 
       {analysis && (
         <CifraPanel

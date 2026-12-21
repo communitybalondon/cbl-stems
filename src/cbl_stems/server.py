@@ -652,6 +652,33 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
         except ValueError as e:
             raise HTTPException(400, str(e))
 
+    # --- score (M8): a stem's notes as sheet music ---
+    def _score(slug: str, stem: str, simplify: int, transpose: int, metre: str | None) -> dict:
+        from . import score
+
+        try:
+            library.song_dir(slug)
+            return score.score_for(slug, stem, simplify=max(0, min(2, simplify)), transpose=transpose, metre=metre)
+        except KeyError as e:
+            raise _not_found(e)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/api/songs/{slug}/score/{stem}.musicxml")
+    def score_file(slug: str, stem: str, simplify: int = 1, transpose: int = 0, metre: str | None = None):
+        """The score as a MusicXML file (opens in MuseScore, Sibelius, Dorico...)."""
+        data = _score(slug, stem, simplify, transpose, metre)
+        title = library.song_summary(library.song_dir(slug))["title"]
+        suffix = f" ({transpose:+d} st)" if transpose else ""
+        name = export.safe_filename(f"{title} - {stem}{suffix}") + ".musicxml"
+        return Response(data["musicxml"], media_type="application/vnd.recordare.musicxml+xml",
+                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_quote(name)}"})
+
+    @app.get("/api/songs/{slug}/score/{stem}")
+    def score_get(slug: str, stem: str, simplify: int = 1, transpose: int = 0, metre: str | None = None):
+        """The score for the Score panel: MusicXML plus the beat <-> tick map for its cursor."""
+        return _score(slug, stem, simplify, transpose, metre)
+
     @app.get("/api/songs/{slug}/notes/{stem}.mid")
     def notes_midi(slug: str, stem: str, transpose: int = 0, engine: str | None = None):
         from . import notes as nt

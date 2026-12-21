@@ -388,3 +388,18 @@ button.toggle.roll { font-size: 13px; font-weight: 400; }
 .engine-way ol { margin: 2px 0 6px; padding-left: 18px; }
 .token-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .token-row input { width: 320px; }
+
+/* Score panel (M8) */
+.score-panel { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px 12px; }
+.score-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.score-head h2 { margin: 0; font-size: 16px; }
+.score-head h2 .link-button { color: var(--text); font-weight: 600; }
+.score-tools { display: flex; align-items: center; gap: 6px; flex: 1; flex-wrap: wrap; }
+.score-tools select { font-size: 12.5px; padding: 2px 6px; }
+.score-scroll { margin-top: 10px; max-height: 70vh; overflow: auto; border-radius: 6px; background: #fff; }
+.score-paper { position: relative; padding: 10px 0; }
+.score-host { color: #111; }
+.score-cursor { display: none; position: absolute; left: 0; top: 0; width: 3px; margin-left: -1px; background: rgba(240, 160, 40, 0.85);
+  border-radius: 2px; pointer-events: none; z-index: 5; }
+.score-note { margin: 8px 0 0; }
+.score-host .at-surface { cursor: pointer; }

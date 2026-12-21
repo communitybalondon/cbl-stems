@@ -4,6 +4,15 @@ What each version brings, in a few lines: the app shows the section for the vers
 next to its Update button. packaging/build.py copies the section into dist/ and refuses to
 build without one. Newest first.
 
+## 0.10.0
+
+- New: the Score panel (below the piano roll). Sheet music for the vocals (a lead sheet: melody, lyrics, chords)
+  and the bass (bass clef, 5-string range), written on the song's own beats, so a live tempo still lands in the bars.
+- Rhythm: Detailed, Simple or Very simple. The score follows the key change, and the cursor follows what you hear;
+  click a note to jump there.
+- Download it as MusicXML (opens in MuseScore, free, to fix details) or Print / save as PDF.
+- Piano (grand staff) and guitar (chord slashes) come next.
+
 ## 0.9.5
 
 - Models > Note engines: get MuScriptor without the Terminal. Either add the copy from the church's shared folder
