@@ -4,6 +4,13 @@ What each version brings, in a few lines: the app shows the section for the vers
 next to its Update button. packaging/build.py copies the section into dist/ and refuses to
 build without one. Newest first.
 
+## 0.9.3
+
+- Controls sit next to what they change: each stem lane has a 🎹 button that opens its notes in the piano roll.
+- In the piano roll, each stem's button has its own menu for how its notes are found (Basic Pitch, Transkun, MuScriptor).
+  Compare, Hear notes, MIDI and Find again are on the same row.
+- The chord finder (Original, Original + notes, Jiang, BTC) is now at the start of the chord rows, not up by BPM and Key.
+
 ## 0.9.2
 
 - After an update, the Library shows once what's new (like this).

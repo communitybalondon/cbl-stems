@@ -284,6 +284,7 @@ type MixdeskProps = {
 };
 
 function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, onAnalysisChanged, mixer, setMixer, practice, setPractice, onExport, jobs, live, handoff }: MixdeskProps) {
+  const [rollFocus, setRollFocus] = useState<{ stem: string; n: number } | null>(null); // a lane's 🎹 button
   const playerRef = useRef<Player | null>(null);
   const [loadedStems, setLoadedStems] = useState<string[]>([]);
   const [loadError, setLoadError] = useState("");
@@ -735,6 +736,20 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
   const loopBars =
     grid && practice.loop ? grid.downbeats.filter((d) => d >= practice.loop!.start - 0.01 && d < practice.loop!.end - 0.01).length : 0;
 
+  // The chord finder, at the left of each chord row (the lanes' and the piano roll's).
+  const chordsControl = analysis ? (
+    <ChordsFrom
+      analysis={analysis}
+      slug={slug}
+      busy={findingChords}
+      canRun={canAnalyse && !analysing}
+      onChanged={onAnalysisChanged}
+      compact
+    />
+  ) : (
+    "Chords"
+  );
+
   return (
     <>
       <InfoStrip
@@ -747,6 +762,7 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
         findingChords={findingChords}
         canAnalyse={canAnalyse}
         onChordsChanged={onAnalysisChanged}
+        chordsElsewhere={!!grid && grid.chords.length > 0}
         speed={practice.speed}
         slug={slug}
         nowChord={nowChord?.chord !== "N" ? nowChord?.chord : undefined}
@@ -974,7 +990,7 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
         </div>
         {grid && grid.chords.length > 0 && (
           <div className="lane chord-row">
-            <div className="lane-controls muted small-text">Chords</div>
+            <div className="lane-controls muted small-text">{chordsControl}</div>
             <ChordStrip segments={grid.chords} view={view} position={position} onSeek={seek} />
           </div>
         )}
@@ -986,6 +1002,18 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
               <div className="lane-controls">
                 <div className="lane-name">{stem}</div>
                 <div className="ms">
+                  {stem !== "drums" && (
+                    <button
+                      className="toggle roll"
+                      title={`Show the ${stem} notes in the piano roll (below)`}
+                      onClick={(e) => {
+                        setRollFocus((f) => ({ stem, n: (f?.n ?? 0) + 1 }));
+                        e.currentTarget.blur();
+                      }}
+                    >
+                      🎹
+                    </button>
+                  )}
                   <button
                     className={`toggle mute ${st.mute ? "on" : ""}`}
                     title="Mute"
@@ -1094,6 +1122,8 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
         onSeek={seek}
         onTimeWheel={onTimeWheel}
         onHearNotes={hearNotes}
+        chordsControl={chordsControl}
+        focus={rollFocus}
       />
 
       {analysis && (
@@ -1130,6 +1160,7 @@ function InfoStrip({
   findingChords,
   canAnalyse,
   onChordsChanged,
+  chordsElsewhere,
   speed,
   slug,
   nowChord,
@@ -1144,6 +1175,7 @@ function InfoStrip({
   findingChords: boolean;
   canAnalyse: boolean;
   onChordsChanged: () => void;
+  chordsElsewhere: boolean; // the chord rows show the chord finder, so the strip doesn't
   speed: number;
   slug: string;
   nowChord?: string;
@@ -1224,13 +1256,15 @@ function InfoStrip({
           {nextChord && <span className="muted"> → {nextChord}</span>}
         </div>
       )}
-      <ChordsFrom
-        analysis={analysis}
-        slug={slug}
-        busy={findingChords}
-        canRun={canAnalyse && !analysing}
-        onChanged={onChordsChanged}
-      />
+      {!chordsElsewhere && (
+        <ChordsFrom
+          analysis={analysis}
+          slug={slug}
+          busy={findingChords}
+          canRun={canAnalyse && !analysing}
+          onChanged={onChordsChanged}
+        />
+      )}
       <div className="spacer" />
       <button className="small ghost" disabled={!canAnalyse || analysing} onClick={() => api.analyse([slug])} title="Run the analysis again">
         {analysing ? "Analysing…" : "Re-analyse"}
@@ -1246,22 +1280,27 @@ function ChordsFrom({
   busy,
   canRun,
   onChanged,
+  compact = false,
 }: {
   analysis: Analysis;
   slug: string;
   busy: boolean;
   canRun: boolean;
   onChanged: () => void;
+  compact?: boolean; // on a chord row: smaller, shorter button text
 }) {
   const [error, setError] = useState("");
   const sets = analysis.chord_sets ?? {};
   const available = CHORD_ENGINES.filter(([id]) => sets[id]);
   // Finders this song hasn't had yet (analysed before they existed, or one failed): offer to run them.
   const missing = CHORD_ENGINES.filter(([id]) => id !== "v1" && !sets[id]);
-  if (busy) return <span className="muted small-text">Finding chords with the trained models…</span>;
+  if (busy) return <span className="muted small-text">{compact ? "Finding chords…" : "Finding chords with the trained models…"}</span>;
   const current = analysis.chord_engine ?? "v1";
   return (
-    <div className="info chords-from" title={analysis.chords?.method ? `Chords: ${analysis.chords.method}` : undefined}>
+    <div
+      className={compact ? "chords-from compact" : "info chords-from"}
+      title={analysis.chords?.method ? `Chords: ${analysis.chords.method}` : undefined}
+    >
       <span className="label">Chords</span>
       {available.length > 1 && (
         <select
@@ -1289,10 +1328,14 @@ function ChordsFrom({
           onClick={() => api.findChords(slug).catch((err) => setError(String(err.message ?? err)))}
           title={`Find the chords with ${missing.map(([, l]) => l).join(", ")}. Original + notes finds the piano and bass notes first if needed; the trained models download the first time (about 40 MB). Beats, key and stems stay as they are.`}
         >
-          {missing.length > 1 ? "Try the other chord finders" : `Add ${missing[0][1]}`}
+          {compact ? "+ finders" : missing.length > 1 ? "Try the other chord finders" : `Add ${missing[0][1]}`}
         </button>
       )}
-      {error && <span className="error small-text">{error}</span>}
+      {error && (
+        <span className="error small-text" title={error}>
+          {compact ? "!" : error}
+        </span>
+      )}
     </div>
   );
 }

@@ -37,7 +37,7 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 - **UI:** Vite + React + TypeScript (same as CBL Loops). HTML Canvas for waveforms and the piano roll. Web Audio API for playback.
 - **Time-stretch for practice speed:** Signalsmith Stretch (MIT, npm `signalsmith-stretch`, runs in an AudioWorklet). One node with 2 channels per stem. The same library can do pitch-shift later for key change.
 
-## Code map (0.9.1)
+## Code map (0.9.3)
 ```
 src/cbl_stems/
   cli.py          command line: app, info, models, download, separate, analyse, notes, add-model, set-default,
@@ -98,7 +98,7 @@ ui/                    browser app source (Vite + React + TS); `npm run build` w
                        the pitched stems, one for the drums so key changes can skip them; Keep tone = formant
                        compensation); useBaked() swaps in high-quality renders; A-B loop; click scheduler
   src/Library.tsx, SeparateDialog.tsx, SongView.tsx, Ruler.tsx (bars + chords), Waveform.tsx, ExportDialog.tsx,
-  CifraPanel.tsx (cifra view/editor), PianoRoll.tsx (canvas piano roll + chord inspector), Models.tsx (Models screen + Add a model),
+  CifraPanel.tsx (cifra view/editor), PianoRoll.tsx (canvas piano roll + chord inspector; each stem button has its note-engine menu), Models.tsx (Models screen + Add a model),
   Welcome.tsx (packaged app's first start + songs folder), lifecycle.ts (Quit / Restart), music.ts (transposition)
 ```
 

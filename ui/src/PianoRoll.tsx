@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
 import { stemColour, formatTime, type ChordSegment, type Job } from "./api";
 import { chordFromNotes, usesFlats, type NamedChord } from "./music";
 import { ChordStrip } from "./Ruler";
@@ -62,12 +72,16 @@ type Props = {
   onSeek: (t: number) => void;
   onTimeWheel: (e: WheelEvent, x: number, width: number) => void;
   onHearNotes?: (notes: number[][] | null) => void; // play these notes along with the song (null = stop)
+  chordsControl?: ReactNode; // the chord finder, at the left of the chord row
+  focus?: { stem: string; n: number } | null; // a stem lane's 🎹 button: show this stem and scroll here
 };
 
 // The piano roll: the notes of one or two stems, on the same time axis as the lanes above.
 export default function PianoRoll(props: Props) {
   const { slug, jobs, stems, view, position, grid, chords, keyName, transpose, controlsWidth, onSeek, onTimeWheel, onHearNotes } =
     props;
+  const { chordsControl, focus } = props;
+  const section = useRef<HTMLElement>(null);
   const pitched = stems.filter((s) => s !== "drums");
   const [available, setAvailable] = useState<string[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
@@ -179,6 +193,24 @@ export default function PianoRoll(props: Props) {
       body: JSON.stringify({ engine }),
     });
     if (!r.ok) setError((await r.json()).detail ?? "Couldn't save the choice.");
+  }
+
+  // A stem lane's 🎹 button: show that stem (if its notes are found) and bring the piano roll into view.
+  useEffect(() => {
+    if (!focus) return;
+    setInfo("");
+    if (available.includes(focus.stem)) setChosen([focus.stem]);
+    else setInfo(`No ${focus.stem} notes yet: press Find notes.`);
+    section.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.n]);
+
+  /** The engine menu on a stem's button: shows that stem with the chosen engine. */
+  function chipEngine(stem: string, engine: string) {
+    setInfo("");
+    setChosen((c) => (c[0] === stem ? c : [stem]));
+    if (stem !== primary) setPending(null);
+    void pickEngine(stem, engine);
   }
 
   function toggle(stem: string, e: ReactMouseEvent) {
@@ -568,7 +600,7 @@ export default function PianoRoll(props: Props) {
   const missing = pitched.filter((s) => !available.includes(s));
 
   return (
-    <section className="piano-roll">
+    <section className="piano-roll" ref={section}>
       <div className="pr-head" style={{ gridTemplateColumns: `${controlsWidth}px 1fr` }}>
         <div className="pr-title">
           <h2>Piano roll</h2>
@@ -598,18 +630,81 @@ export default function PianoRoll(props: Props) {
           </span>
         </div>
         <div className="pr-tools">
-          {pitched.map((s) => (
+          {pitched.map((s) => {
+            const has = available.includes(s);
+            const on = chosen.includes(s);
+            const options = meta ? meta.catalogue.filter((c) => c.stems === null || c.stems.includes(s)) : [];
+            const shown = s === primary && pending ? pending : engineOf(s);
+            return (
+              <span
+                key={s}
+                className={`stem-chip-group ${on ? "on" : ""} ${has ? "" : "none"}`}
+                style={{ "--c": stemColour(s) } as CSSProperties}
+              >
+                <button
+                  className="stem-chip-name"
+                  disabled={!has}
+                  onClick={(e) => toggle(s, e)}
+                  title={has ? "Show this stem (Shift-click: show it on top of the current one)" : "Notes not found yet: press Find notes"}
+                >
+                  {s}
+                </button>
+                {has && options.length > 1 && (
+                  <select
+                    className="chip-engine"
+                    value={shown ?? ""}
+                    onChange={(e) => chipEngine(s, e.target.value)}
+                    title={`How the ${s} notes are found (saved for this song; MIDI export and the 'Original + notes' chords use it too)`}
+                  >
+                    {options.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                        {meta?.engines[s]?.includes(c.id) ? "" : " · not run yet"}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </span>
+            );
+          })}
+          {primary && meta && !pending && previous[primary] && previous[primary] !== engineOf(primary) && meta.engines[primary]?.includes(previous[primary]) && (
             <button
-              key={s}
-              className={`stem-chip ${chosen.includes(s) ? "on" : ""}`}
-              style={{ "--c": stemColour(s) } as CSSProperties}
-              disabled={!available.includes(s)}
-              onClick={(e) => toggle(s, e)}
-              title={available.includes(s) ? "Show this stem (Shift-click: show it on top of the current one)" : "Notes not found yet"}
+              className="small"
+              title="A/B: swap back and forth between the two engines (same view, same spot)"
+              onClick={() => void pickEngine(primary, previous[primary])}
             >
-              {s}
+              ⇄ {engineName(previous[primary])}
             </button>
-          ))}
+          )}
+          {primary && meta && !pending && (meta.engines[primary]?.length ?? 0) > 1 && (
+            <label className="small-text pr-compare" title="Draw a second engine's notes outlined on top, to see where they differ">
+              Compare
+              <select value={compare ?? ""} onChange={(e) => setCompareWith(e.target.value || null)}>
+                <option value="">—</option>
+                {meta.engines[primary]
+                  .filter((e) => e !== engineOf(primary))
+                  .map((e) => (
+                    <option key={e} value={e}>
+                      {engineName(e)} (outlined)
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
+          {layers.length > 0 && (
+            <button
+              className={`toggle-btn small ${hear ? "on" : ""}`}
+              onClick={() => setHear((h) => !h)}
+              title="Hear the notes: a simple piano sound plays the shown notes along with the song. Solo or mute the stem to compare."
+            >
+              ♪ Hear notes
+            </button>
+          )}
+          {layers[0] && (
+            <span className="muted small-text">
+              {layers[0].notes.length} notes{compare && layers[1] ? ` · ${engineName(compare)}: ${layers[1].notes.length}` : ""}
+            </span>
+          )}
           <div className="spacer" />
           {inspect && inspected && (
             <span className="pr-chord" title="The notes of the shown stems in the marked stretch (Esc to close)">
@@ -661,88 +756,29 @@ export default function PianoRoll(props: Props) {
               onClick={() => primary && findNotes([primary], engineOf(primary) ?? undefined)}
               title="Find the shown stem's notes again with the same engine"
             >
-              Again
+              Find again
             </button>
           )}
         </div>
       </div>
-      {primary && meta && (
-        <div className="pr-engines" style={{ gridTemplateColumns: `${controlsWidth}px 1fr` }}>
-          <div className="pr-engines-label muted small-text">
-            {primary[0].toUpperCase() + primary.slice(1)} notes from
-          </div>
-          <div className="pr-engines-tools">
-            <select
-              value={pending ?? engineOf(primary) ?? ""}
-              onChange={(e) => void pickEngine(primary, e.target.value)}
-              title="Which note engine's notes to show (saved for this song; MIDI export and the 'Original + notes' chords use it too)"
-            >
-              {meta.catalogue
-                .filter((c) => c.stems === null || c.stems.includes(primary))
-                .map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                    {meta.engines[primary]?.includes(c.id) ? "" : " · not run yet"}
-                  </option>
-                ))}
-            </select>
-            {pending &&
-              (() => {
-                const e = meta.catalogue.find((c) => c.id === pending);
-                return (
-                  <>
-                    <button className="small primary" disabled={!!job} onClick={() => void findNotes([primary], pending)}>
-                      Find the {primary} notes with {engineName(pending)}
-                    </button>
-                    <span className="muted small-text pr-engine-about">
-                      {e?.about}
-                      {e && !e.ready && e.size_mb ? ` Downloads ${e.size_mb} MB the first time.` : ""}
-                    </span>
-                    <button className="small ghost" onClick={() => setPending(null)}>
-                      Cancel
-                    </button>
-                  </>
-                );
-              })()}
-            {!pending && previous[primary] && previous[primary] !== engineOf(primary) && meta.engines[primary]?.includes(previous[primary]) && (
-              <button
-                className="small"
-                title="A/B: swap back and forth between the two engines (same view, same spot)"
-                onClick={() => void pickEngine(primary, previous[primary])}
-              >
-                ⇄ {engineName(previous[primary])}
+      {primary && meta && pending &&
+        (() => {
+          const e = meta.catalogue.find((c) => c.id === pending);
+          return (
+            <div className="pr-pending">
+              <button className="small primary" disabled={!!job} onClick={() => void findNotes([primary], pending)}>
+                Find the {primary} notes with {engineName(pending)}
               </button>
-            )}
-            {!pending && (meta.engines[primary]?.length ?? 0) > 1 && (
-              <label className="small-text pr-compare" title="Draw a second engine's notes outlined on top, to see where they differ">
-                Compare
-                <select value={compare ?? ""} onChange={(e) => setCompareWith(e.target.value || null)}>
-                  <option value="">—</option>
-                  {meta.engines[primary]
-                    .filter((e) => e !== engineOf(primary))
-                    .map((e) => (
-                      <option key={e} value={e}>
-                        {engineName(e)} (outlined)
-                      </option>
-                    ))}
-                </select>
-              </label>
-            )}
-            <button
-              className={`toggle-btn small ${hear ? "on" : ""}`}
-              onClick={() => setHear((h) => !h)}
-              title="Hear the notes: a simple piano sound plays the shown notes along with the song. Solo or mute the stem to compare."
-            >
-              ♪ Hear notes
-            </button>
-            {layers[0] && (
               <span className="muted small-text">
-                {layers[0].notes.length} notes{compare && layers[1] ? ` · ${engineName(compare)}: ${layers[1].notes.length}` : ""}
+                {e?.about}
+                {e && !e.ready && e.size_mb ? ` Downloads ${e.size_mb} MB the first time.` : ""}
               </span>
-            )}
-          </div>
-        </div>
-      )}
+              <button className="small ghost" onClick={() => setPending(null)}>
+                Cancel
+              </button>
+            </div>
+          );
+        })()}
       {job && <JobProgress job={job} showTitle={false} />}
       {failed && !job && <div className="error-text">Finding notes failed: {failed.error}</div>}
       {error && <div className="error-text">{error}</div>}
@@ -754,8 +790,8 @@ export default function PianoRoll(props: Props) {
       )}
       {layers.length > 0 && chords && chords.length > 0 && (
         <div className="pr-chords" style={{ gridTemplateColumns: `${controlsWidth}px 1fr` }}>
-          <div className="pr-chords-label muted small-text">
-            Chords · click one for its notes
+          <div className="pr-chords-label muted small-text" title="Click a chord in the strip to see its notes">
+            {chordsControl ?? "Chords · click one for its notes"}
           </div>
           <ChordStrip
             segments={chords}
