@@ -1,3 +1,4 @@
+import { usePanel } from "./panels";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Job } from "./api";
 import { semitoneLabel, transposeChord, transposeKey, usesFlats } from "./music";
@@ -84,6 +85,7 @@ type Props = {
 
 // The cifra: lyrics with chords above, following the song as it plays.
 export default function CifraPanel({ slug, jobs, position, offset, transpose, capo, setCapo, onSeek, chords }: Props) {
+  const [open, toggleOpen] = usePanel("cifra");
   const [info, setInfo] = useState<CifraInfo | null>(null);
   const [error, setError] = useState("");
   const [language, setLanguage] = useState("");
@@ -224,9 +226,13 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
   if (!info) return <section className="cifra-panel muted">Loading the cifra…</section>;
 
   return (
-    <section className="cifra-panel">
+    <section className={`cifra-panel ${open ? "" : "collapsed"}`}>
       <div className="cifra-bar">
-        <h2>Cifra</h2>
+        <h2>
+          <button className="panel-toggle" onClick={toggleOpen} title={open ? "Fold up the cifra" : "Show the cifra"}>
+            {open ? "▾" : "▸"} Cifra
+          </button>
+        </h2>
         {cifra && shownKey && (
           <span className="muted small-text">
             {shownKey}

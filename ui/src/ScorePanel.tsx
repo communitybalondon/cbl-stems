@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Job } from "./api";
+import { usePanel } from "./panels";
 
 // The Score panel (M8): a stem's notes as sheet music, drawn by alphaTab from the MusicXML the
 // engine writes (score.py). The cursor follows what you hear; clicking a note jumps there.
@@ -16,15 +17,18 @@ type ScoreData = {
   beat_ticks: number; // alphaTab ticks per beat
   beats: number[]; // song times of the grid's beats, from beat -beats_offset
   beats_offset: number;
+  has_tab?: boolean;
 };
 type BeatBox = { tick: number; x: number; y: number; h: number; system: number };
 
 const SCORE_STEMS: [string, string][] = [
   ["vocals", "Vocals (lead sheet)"],
+  ["piano", "Piano"],
+  ["guitar", "Guitar (chords)"],
   ["bass", "Bass"],
 ];
-const LATER = ["piano", "guitar"]; // M8's next steps
 const SIMPLIFY = ["Detailed", "Simple", "Very simple"];
+const BARS = [-1, 2, 3, 4, 5, 6, 8]; // bars per line (-1: as many as fit)
 const SAVED = "cbl-stems.score";
 
 type Props = {
@@ -57,17 +61,27 @@ function interp(x: number, xs: number[], ys: number[]): number {
 export default function ScorePanel({ slug, jobs, stems, position, offset, transpose, metre, onSeek }: Props) {
   const saved = useMemo(() => {
     try {
-      return JSON.parse(localStorage.getItem(SAVED) ?? "{}") as { stem?: string; simplify?: number; scale?: number };
+      return JSON.parse(localStorage.getItem(SAVED) ?? "{}") as {
+        stem?: string;
+        simplify?: number;
+        scale?: number;
+        tab?: boolean;
+        bars?: number;
+      };
     } catch {
       return {};
     }
   }, []);
-  const [open, setOpen] = useState(false);
+  const [open, toggleOpen] = usePanel("score", false);
   const [wanted, setStem] = useState(saved.stem ?? "vocals");
   // the stem asked for if this song has it, else the first that has a score
   const stem = stems.includes(wanted) ? wanted : (SCORE_STEMS.find(([s]) => stems.includes(s))?.[0] ?? wanted);
   const [simplify, setSimplify] = useState(saved.simplify ?? 1);
   const [scale, setScale] = useState(saved.scale ?? 0.9);
+  const [tab, setTab] = useState(saved.tab ?? false); // bass: tab under the notation
+  const [bars, setBars] = useState(saved.bars ?? -1);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
   const [data, setData] = useState<ScoreData | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -83,11 +97,11 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
 
   useEffect(() => {
     try {
-      localStorage.setItem(SAVED, JSON.stringify({ stem: wanted, simplify, scale }));
+      localStorage.setItem(SAVED, JSON.stringify({ stem: wanted, simplify, scale, tab, bars }));
     } catch {
       /* not remembered */
     }
-  }, [wanted, simplify, scale]);
+  }, [wanted, simplify, scale, tab, bars]);
 
   // notes found since: fetch the score again
   const notesDone = jobs.filter((j) => j.slug === slug && (j.kind === "notes" || j.kind === "analyse") && j.state === "done").length;
@@ -141,9 +155,18 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
       if (!apiRef.current) {
         apiRef.current = new alphaTab.AlphaTabApi(host.current, {
           core: { fontDirectory: "/alphatab/font/", useWorkers: false, engine: "svg" },
-          display: { layoutMode: alphaTab.LayoutMode.Page, scale },
+          display: { layoutMode: alphaTab.LayoutMode.Page, scale, barsPerRow: bars },
+          notation: { elements: { guitarTuning: false } },
           player: { playerMode: alphaTab.PlayerMode.Disabled },
         } as never);
+        // notation always; the bass tab when asked for (the MusicXML carries the strings and frets)
+        apiRef.current.scoreLoaded.on((score: { tracks: { staves: { tuning: number[]; showStandardNotation: boolean; showTablature: boolean }[] }[] }) => {
+          for (const t of score.tracks)
+            for (const st of t.staves) {
+              st.showStandardNotation = true;
+              st.showTablature = tabRef.current && st.tuning.length > 0;
+            }
+        });
         apiRef.current.renderFinished.on(() => {
           collectBoxes();
           setRendering(false);
@@ -157,6 +180,7 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
         });
       } else {
         apiRef.current.settings.display.scale = scale;
+        apiRef.current.settings.display.barsPerRow = bars;
         apiRef.current.updateSettings();
       }
       apiRef.current.load(new TextEncoder().encode(data.musicxml));
@@ -167,7 +191,7 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
     return () => {
       cancelled = true;
     };
-  }, [open, data, scale]);
+  }, [open, data, scale, bars, tab]);
 
   // the latest callbacks for alphaTab's events (registered once)
   const onSeekRef = useRef(onSeek);
@@ -250,7 +274,7 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
     <section className="score-panel">
       <div className="score-head">
         <h2>
-          <button className="link-button" onClick={() => setOpen((o) => !o)} title={open ? "Hide the score" : "Show the score"}>
+          <button className="panel-toggle" onClick={toggleOpen} title={open ? "Fold up the score" : "Show the score"}>
             {open ? "▾" : "▸"} Score
           </button>
         </h2>
@@ -261,17 +285,27 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
                 {label}
               </button>
             ))}
-            {LATER.filter(has).map((s) => (
-              <button key={s} className="small" disabled title="Coming in the next updates">
-                {s[0].toUpperCase() + s.slice(1)}
-              </button>
-            ))}
+            {stem === "bass" && data?.has_tab && (
+              <label className="check-line small-text" title="5-string tab (B E A D G) under the notation, with frets chosen to keep the hand moving little">
+                <input type="checkbox" checked={tab} onChange={(e) => setTab(e.target.checked)} /> Tab
+              </label>
+            )}
             <label className="small-text">
               Rhythm{" "}
               <select value={simplify} onChange={(e) => setSimplify(Number(e.target.value))} title="How exactly the rhythm is written: Simple and Very simple round it off and drop very short notes">
                 {SIMPLIFY.map((label, i) => (
                   <option key={label} value={i}>
                     {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="small-text">
+              Bars per line{" "}
+              <select value={bars} onChange={(e) => setBars(Number(e.target.value))}>
+                {BARS.map((n) => (
+                  <option key={n} value={n}>
+                    {n < 0 ? "Auto" : n}
                   </option>
                 ))}
               </select>
@@ -324,8 +358,9 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
           </div>
           <p className="muted small-text score-note">
             Notes written on the song's beat grid; check them by ear. Bass is written an octave up (as bass parts are); a low
-            voice is written an octave up on the treble clef. Chords from the chord finder; lyrics from the cifra. Click a note
-            to jump there.
+            voice is written an octave up on the treble clef; piano on two staves (from middle C up on the top one); guitar as
+            rhythm slashes under the chord names. Chords from the chord finder; lyrics from the cifra. Click a note to jump
+            there.
           </p>
         </>
       )}

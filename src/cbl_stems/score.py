@@ -34,7 +34,7 @@ from . import library, music
 
 DIV = 12                       # MusicXML divisions per quarter note (16ths = 3, triplet eighths = 4)
 TICKS_PER_QUARTER = 960        # alphaTab's ticks
-STEMS = ("bass", "vocals")     # M8 step 1; piano and guitar come later
+STEMS = ("vocals", "piano", "guitar", "bass")
 SIMPLIFY = ("detailed", "simple", "very simple")
 
 KEY_FIFTHS = {"C": 0, "G": 1, "D": 2, "A": 3, "E": 4, "B": 5, "F#": 6, "Gb": -6, "Db": -5, "Ab": -4,
@@ -109,10 +109,10 @@ class BeatMap:
 GAP_FILL = (0.25, 0.5, 1.0)   # beats: a shorter gap before the next note is closed (legato), per simplify level
 
 
-def quantise(notes: list[list[float]], bm: BeatMap, m: Metre, simplify: int,
-             first_beat: int, top: int | None = None) -> list[tuple[int, int, int]]:
-    """Notes [start s, end s, pitch, velocity] -> (start div, end div, pitch), one at a time,
-    counted in divisions from the start of the first bar (`first_beat`)."""
+def snap_notes(notes: list[list[float]], bm: BeatMap, m: Metre, simplify: int,
+               first_beat: int) -> list[tuple[int, int, int, float]]:
+    """Notes [start s, end s, pitch, velocity] -> (start div, end div, pitch, velocity) on the
+    rhythm grid, counted in divisions from the start of the first bar (`first_beat`)."""
     fine, coarse, allow_triplets = grids(m, simplify)
     min_beats = (0.0, 0.18, 0.35)[min(simplify, 2)]
     events = []
@@ -120,13 +120,13 @@ def quantise(notes: list[list[float]], bm: BeatMap, m: Metre, simplify: int,
         bs, be = bm.beat(s) - first_beat, bm.beat(e) - first_beat
         if be - bs < min_beats or (simplify and v < 0.2):
             continue
-        events.append([bs, be, int(p)])
+        events.append([bs, be, int(p), float(v)])
     if not events:
         return []
 
     # The notes and the beat grid can be a little out (the note finder's and the beat finder's
     # timing): the typical offset of the starts that are close to a beat is taken off.
-    near = [x - round(x) for x, _, _ in events if abs(x - round(x)) < 0.15]
+    near = [x - round(x) for x, *_ in events if abs(x - round(x)) < 0.15]
     shift = float(np.median(near)) if len(near) >= 8 else 0.0
     for ev in events:
         ev[0] -= shift
@@ -137,7 +137,7 @@ def quantise(notes: list[list[float]], bm: BeatMap, m: Metre, simplify: int,
         return int(np.floor(x + 0.5 / fine))
 
     by_beat: dict[int, list[float]] = {}
-    for bs, _, _ in events:
+    for bs, *_ in events:
         by_beat.setdefault(beat_of(bs), []).append(bs - beat_of(bs))
 
     def is_triplet(fracs: list[float]) -> bool:
@@ -157,26 +157,143 @@ def quantise(notes: list[list[float]], bm: BeatMap, m: Metre, simplify: int,
         return b * m.beat_div + int(k) * (m.beat_div // n)
 
     out = []
-    for bs, be, p in events:
+    for bs, be, p, v in events:
         a = snap(bs)
         n = 3 if beat_of(bs) in triplets else coarse
         z = max(snap(be), a + m.beat_div // n)
-        out.append((a, z, p))
-    # one note at a time: a later start cuts the note before; same start: keep the longer one;
-    # a short gap before the next note is closed
-    out.sort(key=lambda x: (x[0], -(x[1] - x[0])))
-    mono: list[list[int]] = []
+        if a >= 0:
+            out.append((a, z, p, v))
+    return out
+
+
+def one_line(events: list[tuple[int, int, tuple[int, ...]]], m: Metre, simplify: int) -> list[tuple[int, int, tuple[int, ...]]]:
+    """One note (or chord) at a time: a later start cuts the one before; same start: keep the
+    longer; a short gap before the next is closed (legato)."""
+    ordered = sorted(events, key=lambda x: (x[0], -(x[1] - x[0])))
+    out: list[list] = []
     fill = GAP_FILL[min(simplify, 2)] * m.beat_div
-    for a, z, p in out:
-        if mono and mono[-1][0] == a:
+    for a, z, ps in ordered:
+        if out and out[-1][0] == a:
             continue
-        if mono and (mono[-1][1] > a or a - mono[-1][1] < fill):
-            mono[-1][1] = a
-        mono.append([a, z, p])
-    kept = [(a, z, p) for a, z, p in mono if z > a and a >= 0]
+        if out and (out[-1][1] > a or a - out[-1][1] < fill):
+            out[-1][1] = a
+        out.append([a, z, ps])
+    return [(a, z, ps) for a, z, ps in out if z > a]
+
+
+def quantise(notes: list[list[float]], bm: BeatMap, m: Metre, simplify: int,
+             first_beat: int, top: int | None = None) -> list[tuple[int, int, int]]:
+    """A one-note-at-a-time part (bass, vocals): (start div, end div, pitch)."""
+    snapped = snap_notes(notes, bm, m, simplify, first_beat)
+    line = one_line([(a, z, (p,)) for a, z, p, _ in snapped], m, simplify)
+    kept = [(a, z, ps[0]) for a, z, ps in line]
     if simplify:
         kept = fold_octaves(kept, top=top)
     return kept
+
+
+MAX_CHORD = (6, 4, 3)   # notes per hand in a piano chord, per simplify level
+
+
+def piano_hands(snapped: list[tuple[int, int, int, float]], m: Metre, simplify: int
+                ) -> tuple[list[tuple[int, int, tuple[int, ...]]], list[tuple[int, int, tuple[int, ...]]]]:
+    """Piano notes -> (right hand, left hand) chords for a grand staff. Notes from middle C up go
+    to the right hand, below F#3 to the left; in between, to the hand that's been playing
+    nearest. Notes starting together are a chord; each hand is written one chord at a time."""
+    groups: dict[int, list[tuple[int, int, float]]] = {}
+    for a, z, p, v in snapped:
+        groups.setdefault(a, []).append((z, p, v))
+    right, left = [], []
+    r_mean, l_mean = 67.0, 48.0
+    for a in sorted(groups):
+        hands: dict[str, list[tuple[int, int, float]]] = {"r": [], "l": []}
+        for z, p, v in groups[a]:
+            side = "r" if p >= 60 else "l" if p < 54 else ("r" if abs(p - r_mean) < abs(p - l_mean) else "l")
+            hands[side].append((z, p, v))
+        for side, notes, out in (("r", hands["r"], right), ("l", hands["l"], left)):
+            if not notes:
+                continue
+            cap = MAX_CHORD[min(simplify, 2)]
+            uniq = sorted({p for _, p, _ in notes})
+            if len(uniq) > cap:   # keep the outer notes and the loudest inner ones
+                loud = sorted(notes, key=lambda n: -n[2])
+                keep = {uniq[0], uniq[-1]}
+                for _, p, _ in loud:
+                    if len(keep) >= cap:
+                        break
+                    keep.add(p)
+                uniq = sorted(keep)
+            z = int(np.median([z for z, _, _ in notes]))
+            out.append((a, max(z, a + 1), tuple(uniq)))
+            mean = float(np.mean(uniq))
+            if side == "r":
+                r_mean = 0.7 * r_mean + 0.3 * mean
+            else:
+                l_mean = 0.7 * l_mean + 0.3 * mean
+    return one_line(right, m, simplify), one_line(left, m, simplify)
+
+
+SLASH = 71   # B4: rhythm slashes sit on the middle line of the treble staff
+
+
+def guitar_slashes(snapped: list[tuple[int, int, int, float]], m: Metre, simplify: int
+                   ) -> list[tuple[int, int, tuple[int, ...]]]:
+    """Guitar as rhythm slashes under the chord names. Detailed: a slash where the strums start
+    (notes starting together); Simple / Very simple: one slash per beat while the guitar plays."""
+    if not snapped:
+        return []
+    if simplify == 0:
+        starts: dict[int, int] = {}
+        for a, z, _, _ in snapped:
+            starts[a] = max(starts.get(a, a), z)
+        return one_line([(a, z, (SLASH,)) for a, z in starts.items()], m, simplify)
+    playing = set()
+    for a, z, _, _ in snapped:
+        playing.update(range(a // m.beat_div, max(a // m.beat_div, (z - 1) // m.beat_div) + 1))
+    return [(b * m.beat_div, (b + 1) * m.beat_div, (SLASH,)) for b in sorted(playing)]
+
+
+BASS_STRINGS = [23, 28, 33, 38, 43]   # 5-string bass, sounding: B0 E1 A1 D2 G2
+MAX_FRET = 20
+
+
+def bass_tab(pitches: list[int]) -> list[tuple[int, int] | None]:
+    """String and fret for each bass note (MusicXML numbering: string 1 = the highest, G),
+    chosen to keep the hand moving as little as possible (a Viterbi path over the strings)."""
+    if not pitches:
+        return []
+    cands = [[(s, p - o) for s, o in enumerate(BASS_STRINGS) if 0 <= p - o <= MAX_FRET] for p in pitches]
+    INF = float("inf")
+    prev_cost: dict[tuple[int, int], float] = {}
+    back: list[dict[tuple[int, int], tuple[int, int] | None]] = []
+    for i, cs in enumerate(cands):
+        cost, how = {}, {}
+        for c in cs:
+            s, f = c
+            own = 0.15 * f + (0.0 if f else 0.1)          # low positions are easier; open strings fine
+            if not prev_cost:
+                cost[c], how[c] = own, None
+                continue
+            best, arg = INF, None
+            for (ps, pf), pc in prev_cost.items():
+                move = abs(f - pf) if f and pf else 0.5 if (f == 0) != (pf == 0) else 0
+                step = pc + own + move + 0.3 * abs(s - ps)
+                if step < best:
+                    best, arg = step, (ps, pf)
+            cost[c], how[c] = best, arg
+        if cost:
+            prev_cost = cost
+        back.append(how)
+    # walk back
+    out: list[tuple[int, int] | None] = [None] * len(cands)
+    cur = min(prev_cost, key=prev_cost.get) if prev_cost else None
+    for i in range(len(cands) - 1, -1, -1):
+        if cur is None or cur not in back[i]:
+            out[i] = None
+            continue
+        out[i] = (len(BASS_STRINGS) - cur[0], cur[1])
+        cur = back[i][cur]
+    return out
 
 
 def fold_octaves(events: list[tuple[int, int, int]], span: int = 6, top: int | None = None) -> list[tuple[int, int, int]]:
@@ -198,10 +315,10 @@ def fold_octaves(events: list[tuple[int, int, int]], span: int = 6, top: int | N
     return out
 
 
-def beat_grid_kinds(events: list[tuple[int, int, int]], m: Metre) -> set[int]:
+def beat_grid_kinds(events: list[tuple], m: Metre) -> set[int]:
     """Beats (by index) whose notes sit on triplet slots: those beats are written as triplets."""
     trip = set()
-    for a, z, _ in events:
+    for a, z, *_ in events:
         for x in (a, z):
             b, r = divmod(x, m.beat_div)
             if not m.compound and m.beat_div == 12 and r in (4, 8):
@@ -328,7 +445,7 @@ def sung_syllables(slug: str) -> list[tuple[float, str, str]]:
 class Piece:
     start: int          # divisions from the bar start
     length: int
-    pitch: int | None   # None = rest
+    pitch: tuple[int, ...] | None   # the note (or chord) it belongs to; None = rest
     tie_start: bool = False
     tie_stop: bool = False
     triplet: str = ""   # "", "start", "mid", "stop", "only"
@@ -402,76 +519,111 @@ def _fill(length: int, sizes: tuple[int, ...]) -> list[int]:
     return out
 
 
-def build(events: list[tuple[int, int, int]], m: Metre, n_bars: int, *, clef: str, octave_up: bool,
-          key: str | None, chords: list[tuple[int, str]], lyrics: list[tuple[int, str, str]],
+@dataclass
+class Staff:
+    events: list[tuple[int, int, tuple[int, ...]]]   # (start div, end div, pitches), one after another
+    clef: str = "treble"                               # "treble" or "bass"
+    shift: int = 0                                     # written this many semitones above where it sounds
+    lyrics: dict[int, tuple[str, str]] | None = None   # event index -> (text, syllabic)
+    slash: bool = False                                # rhythm slashes (guitar)
+    tab: list[tuple[int, int] | None] | None = None    # per event: (string, fret) (bass)
+
+
+def _bar_events(events, lo: int, hi: int) -> list[tuple[int, int, tuple[int, ...] | None, int]]:
+    """A staff's notes and rests in one bar, bar-relative, covering the whole bar."""
+    out: list[tuple[int, int, tuple[int, ...] | None, int]] = []
+    x = lo
+    for idx, (a, z, ps) in enumerate(events):
+        if z <= lo or a >= hi:
+            continue
+        if a > x:
+            out.append((x - lo, a - lo, None, -1 - len(out)))
+        out.append((max(a, lo) - lo, min(z, hi) - lo, ps, idx))
+        x = min(z, hi)
+    if x < hi:
+        out.append((x - lo, hi - lo, None, -1 - len(out)))
+    return out
+
+
+def build(staves: list[Staff], m: Metre, n_bars: int, *, key: str | None, chords: list[tuple[int, str]],
           title: str, part_name: str, bpm: float, first_number: int) -> str:
+    """The MusicXML of one part (one or two staves: a grand staff for piano)."""
     names, fifths, mode = key_names(key)
-    trip_beats = beat_grid_kinds(events, m)
     chord_at: dict[int, str] = {}
     for pos, ch in chords:
         chord_at.setdefault(pos, ch)
     chord_beats = {pos // m.beat_div for pos in chord_at}
-
-    lyric_at = align_lyrics([a for a, _, _ in events], lyrics, m.beat_div)
-
     bar_len = m.bar_div
-    parts = []
-    clef_xml = ("<clef><sign>F</sign><line>4</line></clef>" if clef == "bass"
-                else "<clef><sign>G</sign><line>2</line></clef>")
-    transpose = "<transpose><diatonic>-7</diatonic><chromatic>-12</chromatic><octave-change>-1</octave-change></transpose>" \
+
+    # every staff's pieces, bar by bar; then ties across the barlines
+    laid: list[list[list[Piece] | None]] = []
+    trip = [beat_grid_kinds(st.events, m) for st in staves]
+    for k, st in enumerate(staves):
+        rows: list[list[Piece] | None] = []
+        for bar in range(n_bars):
+            evs = _bar_events(st.events, bar * bar_len, (bar + 1) * bar_len)
+            rows.append(None if all(ps is None for _, _, ps, _ in evs) else split_bar(evs, m, trip[k], bar, chord_beats))
+        flat = [pc for row in rows if row for pc in row]
+        for i, pc in enumerate(flat):
+            prev = flat[i - 1] if i else None
+            nxt = flat[i + 1] if i + 1 < len(flat) else None
+            pc.note_start = not (prev and prev.note_id == pc.note_id)
+            if pc.pitch is not None:
+                pc.tie_start = bool(nxt and nxt.note_id == pc.note_id)
+                pc.tie_stop = bool(prev and prev.note_id == pc.note_id)
+        laid.append(rows)
+
+    many = len(staves) > 1
+    clef_xml = "".join(
+        f'<clef{f" number={chr(34)}{k + 1}{chr(34)}" if many else ""}>'
+        + ("<sign>F</sign><line>4</line>" if st.clef == "bass" else "<sign>G</sign><line>2</line>") + "</clef>"
+        for k, st in enumerate(staves))
+    octave_up = staves[0].shift == 12 and not many
+    # sounds an octave lower than written (chromatic and octave-change add up: only the octave here)
+    transpose = "<transpose><diatonic>0</diatonic><chromatic>0</chromatic><octave-change>-1</octave-change></transpose>" \
         if octave_up else ""
-    shift = 12 if octave_up else 0
-    beat_type = "quarter" if not m.compound and m.den == 4 else "quarter" if m.compound else "eighth"
-    bars = []
+    tuning = ""
+    if staves[0].tab is not None:
+        lines = "".join(f'<staff-tuning line="{i + 1}"><tuning-step>{n[0]}</tuning-step><tuning-octave>{n[1]}</tuning-octave></staff-tuning>'
+                        for i, n in enumerate([("B", 0), ("E", 1), ("A", 1), ("D", 2), ("G", 2)]))
+        tuning = f"<staff-details><staff-lines>5</staff-lines>{lines}</staff-details>"
+    beat_type = "eighth" if (m.den == 8 and not m.compound) else "quarter"
+
+    parts = []
     for bar in range(n_bars):
-        lo, hi = bar * bar_len, (bar + 1) * bar_len
-        evs: list[tuple[int, int, int | None, int]] = []
-        x = lo
-        for idx, (a, z, p) in enumerate(events):
-            if z <= lo or a >= hi:
-                continue
-            if a > x:
-                evs.append((x - lo, a - lo, None, -1 - len(evs)))
-            evs.append((max(a, lo) - lo, min(z, hi) - lo, p, idx))
-            x = min(z, hi)
-        if x < hi:
-            evs.append((x - lo, hi - lo, None, -1 - len(evs)))
-        bars.append((bar, lo, hi, evs))
-
-    # all the bars' pieces first, so notes tie across barlines
-    laid = [(bar, lo, hi, evs, None if all(p is None for _, _, p, _ in evs) else
-             split_bar(evs, m, trip_beats, bar, chord_beats)) for bar, lo, hi, evs in bars]
-    flat = [pc for *_, pcs in laid if pcs for pc in pcs]
-    for i, pc in enumerate(flat):
-        prev = flat[i - 1] if i else None
-        nxt = flat[i + 1] if i + 1 < len(flat) else None
-        pc.note_start = not (prev and prev.note_id == pc.note_id)
-        if pc.pitch is not None:
-            pc.tie_start = bool(nxt and nxt.note_id == pc.note_id)
-            pc.tie_stop = bool(prev and prev.note_id == pc.note_id)
-
-    for bar, lo, hi, evs, pcs in laid:
-        number = bar + first_number
-        out = [f'<measure number="{number}">']
+        lo = bar * bar_len
+        out = [f'<measure number="{bar + first_number}">']
         if bar == 0:
+            staves_xml = f"<staves>{len(staves)}</staves>" if many else ""
             out.append(f"<attributes><divisions>{DIV}</divisions><key><fifths>{fifths}</fifths><mode>{mode}</mode></key>"
-                       f"<time><beats>{m.num}</beats><beat-type>{m.den}</beat-type></time>{clef_xml}{transpose}</attributes>")
+                       f"<time><beats>{m.num}</beats><beat-type>{m.den}</beat-type></time>{staves_xml}{clef_xml}"
+                       f"{tuning}{transpose}</attributes>")
             dots = "<beat-unit-dot/>" if m.compound else ""
             out.append(f'<direction placement="above"><direction-type><metronome><beat-unit>{beat_type}</beat-unit>{dots}'
                        f"<per-minute>{round(bpm)}</per-minute></metronome></direction-type>"
                        f'<sound tempo="{round(bpm * (1.5 if m.compound else 1), 1)}"/></direction>')
-        if pcs is None:
-            for pos in sorted(c for c in chord_at if lo <= c < hi):
-                out.append(_harmony_with_offset(chord_at[pos], pos - lo))
-            out.append(f'<note><rest measure="yes"/><duration>{bar_len}</duration></note>')
-        else:
-            pending_chords = sorted(c for c in chord_at if lo <= c < hi)
+        for k, st in enumerate(staves):
+            voice, staff = (1, 1) if k == 0 else (5, 2)
+            where = (f"<voice>{voice}</voice>", f"<staff>{staff}</staff>" if many else "")
+            if k:
+                out.append(f"<backup><duration>{bar_len}</duration></backup>")
+            pcs = laid[k][bar]
+            pending = sorted(c for c in chord_at if lo <= c < lo + bar_len) if k == 0 else []
+            if pcs is None:
+                for c in pending:
+                    out.append(_harmony_with_offset(chord_at[c], c - lo))
+                out.append(f'<note><rest measure="yes"/><duration>{bar_len}</duration>{where[0]}{where[1]}</note>')
+                continue
             for pc in pcs:
+                if st.slash and pc.pitch is not None and fifths <= -2:
+                    pc.pitch = (SLASH - 1,)   # Bb: the middle line's own note in flat keys (no natural sign)
                 pos = lo + pc.start
-                while pending_chords and pending_chords[0] < pos + pc.length:
-                    c = pending_chords.pop(0)
+                while pending and pending[0] < pos + pc.length:
+                    c = pending.pop(0)
                     out.append(_harmony_with_offset(chord_at[c], c - pos))
-                out.append(_note_xml(pc, names, shift, lyric_at.get(pc.note_id) if pc.note_start else None))
+                lyric = st.lyrics.get(pc.note_id) if st.lyrics and pc.note_start else None
+                tab = st.tab[pc.note_id] if st.tab is not None and pc.pitch is not None and 0 <= pc.note_id < len(st.tab) else None
+                out.append(_note_xml(pc, names, st.shift, lyric, where, st.slash, tab))
         out.append("</measure>")
         parts.append("".join(out))
 
@@ -533,47 +685,61 @@ def _harmony_with_offset(chord: str, offset: int) -> str:
     return h
 
 
-def _note_xml(pc: Piece, names: list[str], shift: int, lyric: tuple[str, str] | None) -> str:
+def _note_xml(pc: Piece, names: list[str], shift: int, lyric: tuple[str, str] | None, where: tuple[str, str] = ("", ""),
+              slash: bool = False, tab: tuple[int, int] | None = None) -> str:
+    """One piece: a rest, a note, or a chord (several <note>s, the later ones marked <chord/>)."""
     trip = pc.triplet != ""
     if trip:
         kind, dots = TRIPLET_VALUES.get(pc.length, "eighth"), 0
     else:
         kind, dots = VALUES.get(pc.length, ("16th", 0))
-    body = ["<note>"]
-    body.append("<rest/>" if pc.pitch is None else pitch_xml(pc.pitch + shift, names))
-    body.append(f"<duration>{pc.length}</duration>")
-    if pc.tie_stop:
-        body.append('<tie type="stop"/>')
-    if pc.tie_start:
-        body.append('<tie type="start"/>')
-    body.append(f"<type>{kind}</type>" + "<dot/>" * dots)
-    if trip:
-        body.append("<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>")
-    notations = []
-    if pc.tie_stop:
-        notations.append('<tied type="stop"/>')
-    if pc.tie_start:
-        notations.append('<tied type="start"/>')
-    if pc.triplet in ("start", "only"):
-        notations.append('<tuplet type="start" bracket="yes"/>')
-    if pc.triplet in ("stop", "only"):
-        notations.append('<tuplet type="stop"/>')
-    if notations:
-        body.append("<notations>" + "".join(notations) + "</notations>")
-    if lyric and pc.pitch is not None:
-        text, syllabic = lyric
-        body.append(f'<lyric number="1"><syllabic>{syllabic}</syllabic><text>{escape(text)}</text></lyric>')
-    body.append("</note>")
-    return "".join(body)
+    pitches = [None] if pc.pitch is None else sorted(pc.pitch)
+    out = []
+    for i, p in enumerate(pitches):
+        body = ["<note>"]
+        if i:
+            body.append("<chord/>")
+        body.append("<rest/>" if p is None else pitch_xml(p if slash else p + shift, names))
+        body.append(f"<duration>{pc.length}</duration>")
+        if pc.tie_stop:
+            body.append('<tie type="stop"/>')
+        if pc.tie_start:
+            body.append('<tie type="start"/>')
+        body.append(where[0])                      # <voice>
+        body.append(f"<type>{kind}</type>" + "<dot/>" * dots)
+        if trip:
+            body.append("<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>")
+        if slash and p is not None:
+            body.append("<notehead>slash</notehead>")
+        body.append(where[1])                      # <staff> (after the notehead, as MusicXML wants)
+        notations = []
+        if pc.tie_stop:
+            notations.append('<tied type="stop"/>')
+        if pc.tie_start:
+            notations.append('<tied type="start"/>')
+        if i == 0 and pc.triplet in ("start", "only"):
+            notations.append('<tuplet type="start" bracket="yes"/>')
+        if i == 0 and pc.triplet in ("stop", "only"):
+            notations.append('<tuplet type="stop"/>')
+        if tab and p is not None:
+            notations.append(f"<technical><string>{tab[0]}</string><fret>{tab[1]}</fret></technical>")
+        if notations:
+            body.append("<notations>" + "".join(notations) + "</notations>")
+        if i == 0 and lyric and p is not None:
+            text, syllabic = lyric
+            body.append(f'<lyric number="1"><syllabic>{syllabic}</syllabic><text>{escape(text)}</text></lyric>')
+        body.append("</note>")
+        out.append("".join(body))
+    return "".join(out)
 
 
 # --- one stem's score ---------------------------------------------------------------------------
 def score_for(slug: str, stem: str, *, simplify: int = 1, transpose: int = 0, metre: str | None = None) -> dict:
-    """A stem's score: {"musicxml", "first_beat", "beat_ticks", "bars", "beats", ...}."""
+    """A stem's score: {"musicxml", "first_beat", "beat_ticks", "beats", ...}."""
     from . import notes as note_store
 
     if stem not in STEMS:
-        raise ValueError(f"No score for {stem} yet (bass and vocals for now).")
+        raise ValueError(f"No score for {stem} (vocals, piano, guitar and bass have one).")
     d = library.song_dir(slug)
     try:
         analysis = json.loads((d / "analysis.json").read_text(encoding="utf-8"))
@@ -586,7 +752,7 @@ def score_for(slug: str, stem: str, *, simplify: int = 1, transpose: int = 0, me
     m = metre_of(label, beats_per_bar)
     data = note_store.read(slug, stem)
     if not data or not data.get("notes"):
-        raise ValueError(f"Find the {stem} notes first.")
+        raise ValueError(f"Find the {stem} notes first (in the piano roll).")
     offset = float(data.get("start", 0.0))      # an excerpt run starts later in the song
     raw = [[n[0] + offset, n[1] + offset, n[2] + transpose, n[3] if len(n) > 3 else 0.8] for n in data["notes"]]
 
@@ -595,38 +761,50 @@ def score_for(slug: str, stem: str, *, simplify: int = 1, transpose: int = 0, me
     d0 = int(round(bm.beat(downbeats[0])))                  # bar 1 starts here (as in the app's ruler)
     first_note_beat = int(np.floor(bm.beat(min(n[0] for n in raw))))
     first_beat = d0 - m.beats * max(0, -((first_note_beat - d0) // m.beats))   # whole bars before bar 1 if needed
-    top = 55 + transpose if stem == "bass" else None          # bass: G3 (sounding) and below, when simplified
-    events = quantise(raw, bm, m, simplify, first_beat, top=top)
-    if not events:
-        raise ValueError(f"No {stem} notes left to write (try a less simplified score).")
-    last = max(z for _, z, _ in events)
-    n_bars = max(1, -(-last // m.bar_div))
 
+    if stem in ("bass", "vocals"):
+        top = 55 + transpose if stem == "bass" else None      # bass: G3 (sounding) and below, when simplified
+        line = quantise(raw, bm, m, simplify, first_beat, top=top)
+        events = [(a, z, (p,)) for a, z, p in line]
+        if not events:
+            raise ValueError(f"No {stem} notes left to write (try a less simplified rhythm).")
+        if stem == "bass":
+            staves = [Staff(events, clef="bass", shift=12, tab=bass_tab([p for _, _, p in line]))]
+        else:
+            median = float(np.median([p for _, _, p in line]))
+            lyrics = [((bm.beat(t) - first_beat) * m.beat_div, text, kind) for t, text, kind in sung_syllables(slug)]
+            lyric_at = align_lyrics([a for a, _, _ in events], [(int(round(p)), t, k) for p, t, k in lyrics], m.beat_div)
+            staves = [Staff(events, clef="treble", shift=12 if median < 60 else 0, lyrics=lyric_at)]
+    elif stem == "piano":
+        right, left = piano_hands(snap_notes(raw, bm, m, simplify, first_beat), m, simplify)
+        if not right and not left:
+            raise ValueError("No piano notes left to write (try a less simplified rhythm).")
+        staves = [Staff(right, clef="treble"), Staff(left, clef="bass")]
+    else:  # guitar
+        slashes = guitar_slashes(snap_notes(raw, bm, m, simplify, first_beat), m, simplify)
+        if not slashes:
+            raise ValueError("No guitar notes to take the rhythm from.")
+        staves = [Staff(slashes, clef="treble", slash=True)]
+
+    last = max(z for st in staves for _, z, _ in st.events) if any(st.events for st in staves) else m.bar_div
+    n_bars = max(1, -(-last // m.bar_div))
     key = analysis.get("key", {}).get("name")
     key_shown = music.transpose_key(key, transpose) if key else None
     flats = music.uses_flats(key_shown)
-    chord_seg = (analysis.get("chords") or {}).get("segments", [])
     chords = []
-    for c in chord_seg:
+    for c in (analysis.get("chords") or {}).get("segments", []):
         if c.get("chord") in (None, "", "N"):
             continue
         pos = round(bm.beat(float(c["start"])) - first_beat) * m.beat_div   # chords change on beats
         if 0 <= pos < n_bars * m.bar_div:
             chords.append((pos, music.transpose_chord(c["chord"], transpose, flats)))
-    lyrics = []
-    if stem == "vocals":
-        for t, text, kind in sung_syllables(slug):
-            lyrics.append(((bm.beat(t) - first_beat) * m.beat_div, text, kind))
-    median = float(np.median([p for _, _, p in events]))
-    clef = "bass" if stem == "bass" else "treble"
-    octave_up = stem == "bass" or median < 60
     title = json.loads((d / "project.json").read_text(encoding="utf-8")).get("title", slug) \
         if (d / "project.json").is_file() else slug
     bpm = float(grid.get("tempo", {}).get("bpm") or analysis.get("tempo", {}).get("bpm") or 90)
     first_number = 1 - (d0 - first_beat) // m.beats
-    xml = build(events, m, n_bars, clef=clef, octave_up=octave_up, key=key_shown, chords=chords,
-                lyrics=[(int(round(p)), t, k) for p, t, k in lyrics], title=title,
-                part_name={"bass": "Bass", "vocals": "Vocals"}[stem], bpm=bpm, first_number=first_number)
+    part_name = {"bass": "Bass (5-string)", "vocals": "Vocals", "piano": "Piano", "guitar": "Guitar"}[stem]
+    xml = build(staves, m, n_bars, key=key_shown, chords=chords, title=title, part_name=part_name,
+                bpm=bpm, first_number=first_number)
     return {
         "musicxml": xml,
         "stem": stem,
@@ -641,4 +819,5 @@ def score_for(slug: str, stem: str, *, simplify: int = 1, transpose: int = 0, me
         "beat_ticks": TICKS_PER_QUARTER * m.beat_div // DIV,   # alphaTab ticks per beat
         "beats": [round(float(t), 3) for t in bm.times],       # song times of beats, from grid beat -offset
         "beats_offset": bm.offset,
+        "has_tab": stem == "bass",
     }

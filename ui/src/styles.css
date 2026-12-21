@@ -403,3 +403,14 @@ button.toggle.roll { font-size: 13px; font-weight: 400; }
   border-radius: 2px; pointer-events: none; z-index: 5; }
 .score-note { margin: 8px 0 0; }
 .score-host .at-surface { cursor: pointer; }
+
+/* panels that fold up (0.10.1) */
+button.panel-toggle { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--text); cursor: pointer; }
+button.panel-toggle:hover { color: var(--accent); }
+.panel-title { display: flex; align-items: center; gap: 12px; margin: 14px 0 6px; font-size: 16px; }
+.lanes.collapsed { display: none; }
+.piano-roll.collapsed > :not(.pr-head) { display: none; }
+.piano-roll.collapsed .pr-head .pr-tools, .piano-roll.collapsed .pr-head .pr-vzoom { display: none; }
+.cifra-panel.collapsed > :not(.cifra-bar) { display: none; }
+.cifra-panel.collapsed .cifra-bar > :not(h2) { display: none; }
+.cifra-bar h2 .panel-toggle, .pr-title h2 .panel-toggle { color: var(--text); }

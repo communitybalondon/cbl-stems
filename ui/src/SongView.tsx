@@ -28,6 +28,7 @@ import {
 } from "./api";
 import CifraPanel from "./CifraPanel";
 import ScorePanel from "./ScorePanel";
+import { usePanel } from "./panels";
 import ExportDialog from "./ExportDialog";
 import PianoRoll from "./PianoRoll";
 import { Player, computePeaks, dbToGain, type Loop } from "./player";
@@ -286,6 +287,7 @@ type MixdeskProps = {
 
 function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, onAnalysisChanged, mixer, setMixer, practice, setPractice, onExport, jobs, live, handoff }: MixdeskProps) {
   const [rollFocus, setRollFocus] = useState<{ stem: string; n: number } | null>(null); // a lane's 🎹 button
+  const [stemsOpen, toggleStems] = usePanel("stems");
   const playerRef = useRef<Player | null>(null);
   const [loadedStems, setLoadedStems] = useState<string[]>([]);
   const [loadError, setLoadError] = useState("");
@@ -957,7 +959,13 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
 
       {loadError && <div className="banner error">{loadError}</div>}
 
-      <div className="lanes" style={lanesStyle} ref={lanesRef}>
+      <div className="panel-title">
+        <button className="panel-toggle" onClick={toggleStems} title={stemsOpen ? "Fold up the stems" : "Show the stems"}>
+          {stemsOpen ? "▾" : "▸"} Stems
+        </button>
+        {!stemsOpen && <span className="muted small-text">{run.stems.length} stems · the transport above still plays them</span>}
+      </div>
+      <div className={`lanes ${stemsOpen ? "" : "collapsed"}`} style={lanesStyle} ref={lanesRef}>
         <div className="lane ruler-row">
           <div className="lane-controls muted small-text">
             {allLoaded ? (

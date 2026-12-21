@@ -37,7 +37,7 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 - **UI:** Vite + React + TypeScript (same as CBL Loops). HTML Canvas for waveforms and the piano roll. Web Audio API for playback.
 - **Time-stretch for practice speed:** Signalsmith Stretch (MIT, npm `signalsmith-stretch`, runs in an AudioWorklet). One node with 2 channels per stem. The same library can do pitch-shift later for key change.
 
-## Code map (0.10.0)
+## Code map (0.10.1)
 ```
 src/cbl_stems/
   cli.py          command line: app, info, models, download, separate, analyse, notes, add-model, set-default,
@@ -100,7 +100,8 @@ ui/                    browser app source (Vite + React + TS); `npm run build` w
                        compensation); useBaked() swaps in high-quality renders; A-B loop; click scheduler
   src/Library.tsx, SeparateDialog.tsx, SongView.tsx, Ruler.tsx (bars + chords), Waveform.tsx, ExportDialog.tsx,
   CifraPanel.tsx (cifra view/editor), PianoRoll.tsx (canvas piano roll + chord inspector; each stem button has its note-engine menu), ScorePanel.tsx (alphaTab score + cursor), Models.tsx (Models screen + Add a model),
-  Welcome.tsx (packaged app's first start + songs folder), lifecycle.ts (Quit / Restart), music.ts (transposition)
+  Welcome.tsx (packaged app's first start + songs folder), lifecycle.ts (Quit / Restart), music.ts (transposition),
+  panels.ts (song page sections that fold up)
 ```
 
 ### How the app fits together
@@ -195,7 +196,7 @@ On first start: the songs folder, download a model (BS-RoFormer SW or HTDemucs 6
   - Selectable note engines per stem, like the chord finders: several kept side by side, chosen per song, compared on the piano roll. Candidates: piano: Transkun (Yujia Yan; state of the art on MAESTRO), aria-amt (EleutherAI; seq-to-seq), ByteDance high-resolution piano transcription; guitar / bass / vocals / other: MuScriptor (Kyutai + Mirelo, July 2026, open-weight multi-instrument, ISMIR 2026) and YourMT3+.
   - Check each before adopting it: weights licence (church use, non-commercial), no torchaudio / old TensorFlow (copy in inference code only, as with Beat This!/Basic Pitch), speed on MPS / CUDA / CPU, file size. Basic Pitch stays the default fallback.
   - Caveat: the piano models are mostly trained on solo grand piano (MAESTRO); on separated stems with bleed, and on stage/electric pianos, they may invent notes. Judge them on the owner's songs, not benchmarks, with a quick way to A/B engines on the piano roll for the same stem.
-- **M8, score view (sheet music)** (owner, 20 Dec 2026; asked for by a worship-team pianist, like songscription.ai): *(Step 1 built 21 Dec 2026 as 0.10.0: vocals lead sheet + bass, alphaTab; see NOTES.md. Owner: bass = bass-clef notation, tab only optional later, 5-string; vocals treble clef.)*
+- **M8, score view (sheet music)** (owner, 20 Dec 2026; asked for by a worship-team pianist, like songscription.ai): *(Built 21 Dec 2026: 0.10.0 vocals lead sheet + bass, 0.10.1 piano grand staff, guitar slashes, optional 5-string bass tab; alphaTab; see NOTES.md. Owner: bass = bass-clef notation, tab optional, 5-string; vocals treble clef. Later: more layout options.)*
   - New "Score" panel: choose the source stem (bass, vocals, piano, guitar, other); chord symbols above the staff from the current chord finder; follows key change and capo; cursor synced to playback.
   - Notes -> notation on our beat grid (not a fixed BPM, so drifting live tempo works): straight 16ths vs triplets per beat, ties across barlines, rests, accidentals spelled for the key (music.py), the detected time signature (lots of 3/4 and 6/8).
   - A "simplify" setting: coarser rhythm, drop very short or quiet notes.

@@ -4,6 +4,14 @@ What each version brings, in a few lines: the app shows the section for the vers
 next to its Update button. packaging/build.py copies the section into dist/ and refuses to
 build without one. Newest first.
 
+## 0.10.1
+
+- Score: piano on a grand staff, guitar as rhythm slashes under the chord names, and a Tab switch for bass
+  (5-string, B E A D G). Bars per line can be set (Auto, 2 to 8).
+- Fixed: bass (and low voices) in the downloaded MusicXML were marked to sound two octaves down instead of one.
+- The Stems, Piano roll, Score and Cifra sections fold up (click their titles), and stay the way you left them.
+- Songs whose notes were found before MuScriptor became the default get a "Find with MuScriptor" button in the piano roll.
+
 ## 0.10.0
 
 - New: the Score panel (below the piano roll). Sheet music for the vocals (a lead sheet: melody, lyrics, chords)

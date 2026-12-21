@@ -12,6 +12,7 @@ import {
 import { stemColour, formatTime, type ChordSegment, type Job } from "./api";
 import { chordFromNotes, usesFlats, type NamedChord } from "./music";
 import { ChordStrip } from "./Ruler";
+import { usePanel } from "./panels";
 import { JobProgress } from "./SeparateDialog";
 import { useSize, type View } from "./Waveform";
 
@@ -21,6 +22,7 @@ type NotesMeta = {
   available: string[];
   engines: Record<string, string[]>; // stem -> engines that have notes for it
   chosen: Record<string, string>; // stem -> engine shown
+  defaults?: Record<string, string>; // stem -> what "Find notes" uses now
   catalogue: EngineInfo[];
 };
 const COMPARE_COLOUR = "#f2f4f8"; // the second engine, outlined (compare)
@@ -81,6 +83,7 @@ export default function PianoRoll(props: Props) {
   const { slug, jobs, stems, view, position, grid, chords, keyName, transpose, controlsWidth, onSeek, onTimeWheel, onHearNotes } =
     props;
   const { chordsControl, focus } = props;
+  const [open, toggleOpen, setOpen] = usePanel("pianoRoll");
   const section = useRef<HTMLElement>(null);
   const pitched = stems.filter((s) => s !== "drums");
   const [available, setAvailable] = useState<string[]>([]);
@@ -139,6 +142,15 @@ export default function PianoRoll(props: Props) {
   );
   const engineName = (id: string) => meta?.catalogue.find((e) => e.id === id)?.name ?? id;
   const primary = chosen[0] ?? null;
+  // Stems whose notes are from before their default engine (e.g. Basic Pitch, before MuScriptor was the default),
+  // when that engine can run here: one click finds them again with it.
+  const upgrade = meta
+    ? available.filter((s) => {
+        const d = meta.defaults?.[s];
+        return !!d && d !== "basic_pitch" && !meta.engines[s]?.includes(d) && !!meta.catalogue.find((c) => c.id === d)?.ready;
+      })
+    : [];
+  const upgradeTo = upgrade.length && meta ? meta.defaults![upgrade[0]] : null;
   const compare = primary && compareWith && compareWith !== engineOf(primary) && meta?.engines[primary]?.includes(compareWith)
     ? compareWith
     : null;
@@ -198,6 +210,7 @@ export default function PianoRoll(props: Props) {
   // A stem lane's 🎹 button: show that stem (if its notes are found) and bring the piano roll into view.
   useEffect(() => {
     if (!focus) return;
+    setOpen(true);
     setInfo("");
     if (available.includes(focus.stem)) setChosen([focus.stem]);
     else setInfo(`No ${focus.stem} notes yet: press Find notes.`);
@@ -236,7 +249,7 @@ export default function PianoRoll(props: Props) {
   const layerKey = layers.map((l) => `${l.stem}|${l.engine}|${l.notes.length}`).join();
 
   // Hear the notes: the first layer, played along in the key shown.
-  const heard = hear && layers.length ? layers[0].notes : null;
+  const heard = open && hear && layers.length ? layers[0].notes : null;
   useEffect(() => {
     onHearNotes?.(heard);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -600,10 +613,14 @@ export default function PianoRoll(props: Props) {
   const missing = pitched.filter((s) => !available.includes(s));
 
   return (
-    <section className="piano-roll" ref={section}>
+    <section className={`piano-roll ${open ? "" : "collapsed"}`} ref={section}>
       <div className="pr-head" style={{ gridTemplateColumns: `${controlsWidth}px 1fr` }}>
         <div className="pr-title">
-          <h2>Piano roll</h2>
+          <h2>
+            <button className="panel-toggle" onClick={toggleOpen} title={open ? "Fold up the piano roll" : "Show the piano roll"}>
+              {open ? "▾" : "▸"} Piano roll
+            </button>
+          </h2>
           <span className="pr-vzoom" title="Vertical zoom (also Option+scroll on the roll, or pinch over the keyboard)">
             <button className="zb" title="Shorter notes (see more octaves)" onClick={() => zoomRows(rowPx - 2)}>
               −
@@ -735,6 +752,15 @@ export default function PianoRoll(props: Props) {
             </span>
           )}
           {info && <span className="pr-info">{info}</span>}
+          {upgradeTo && !job && (
+            <button
+              className="small primary"
+              onClick={() => findNotes(upgrade)}
+              title={`These notes were found before ${engineName(upgradeTo)} was the default. Find them again with it (the old ones stay in each stem's menu).`}
+            >
+              Find with {engineName(upgradeTo)} ({upgrade.join(", ")})
+            </button>
+          )}
           {missing.length > 0 && !job && (
             <button className={available.length ? "small" : "small primary"} onClick={() => findNotes(missing)}>
               Find notes{available.length ? ` (${missing.join(", ")})` : ""}

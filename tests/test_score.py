@@ -54,6 +54,7 @@ def test_bass_score(scored):
     assert r["metre"] == "4/4" and r["key"] == "G major" and r["first_beat"] == 0 and r["beat_ticks"] == 960
     assert root.find(".//fifths").text == "1" and root.find(".//clef/sign").text == "F"
     assert root.find(".//transpose/octave-change").text == "-1"              # written an octave up
+    assert root.find(".//transpose/chromatic").text == "0"                   # (not -12 as well: they add up)
     first = measures[0].findall("note")
     assert [n.find("type").text for n in first] == ["quarter", "quarter", "half"]
     assert first[0].find("pitch/step").text == "G" and first[0].find("pitch/octave").text == "3"   # G2 sounding
@@ -131,3 +132,57 @@ def test_score_routes(scored):
     assert f.status_code == 200 and "attachment" in f.headers["content-disposition"] and b"<lyric" in f.content
     assert c.get(f"/api/songs/{scored}/score/drums").status_code == 400
     assert c.get("/api/songs/nope/score/bass").status_code == 404
+
+
+def test_piano_grand_staff(scored):
+    d = library.song_dir(scored)
+    b = lambda k: 0.5 + k * BEAT  # noqa: E731
+    piano = [[b(0), b(2), 48, 0.8], [b(0), b(2), 55, 0.8], [b(0), b(1), 72, 0.8], [b(0), b(1), 76, 0.8],
+             [b(1), b(2), 74, 0.8], [b(2), b(4), 57, 0.8], [b(2), b(4), 60, 0.8], [b(2), b(4), 64, 0.8]]
+    (d / "notes" / "piano.json").write_text(json.dumps({"stem": "piano", "run": "test", "start": 0.0, "notes": piano}))
+    r = score.score_for(scored, "piano", simplify=0)
+    root, measures = parse(r["musicxml"])
+    assert root.find(".//staves").text == "2"
+    assert [c.find("sign").text for c in root.iter("clef")] == ["G", "F"]
+    first = measures[0]
+    assert first.find("backup/duration").text == "48"                       # the left hand starts again at beat 1
+    right = [n for n in first.findall("note") if n.find("staff").text == "1"]
+    left = [n for n in first.findall("note") if n.find("staff").text == "2"]
+    assert right[0].find("pitch/step").text == "C" and right[1].find("chord") is not None   # C5+E5 together
+    assert {n.find("pitch/step").text for n in left[:2]} == {"C", "G"}       # C3+G3 in the left hand
+    assert sum(int(n.find("duration").text) for n in right if n.find("chord") is None) == 48
+    assert sum(int(n.find("duration").text) for n in left if n.find("chord") is None) == 48
+
+
+def test_piano_hands_split():
+    m = score.metre_of("4/4", 4)
+    right, left = score.piano_hands([(0, 12, 72, 0.8), (0, 12, 48, 0.8), (12, 24, 57, 0.8), (24, 36, 58, 0.8)], m, 0)
+    assert [ps for _, _, ps in right] == [(72,)] and [ps for _, _, ps in left] == [(48,), (57,), (58,)]
+
+
+def test_guitar_slashes(scored):
+    d = library.song_dir(scored)
+    b = lambda k: 0.5 + k * BEAT  # noqa: E731
+    guitar = [[b(0), b(0.5), 55, 0.8], [b(0), b(0.5), 59, 0.8], [b(1.5), b(2), 55, 0.8], [b(3), b(4), 55, 0.8]]
+    (d / "notes" / "guitar.json").write_text(json.dumps({"stem": "guitar", "run": "test", "start": 0.0, "notes": guitar}))
+    detailed = score.score_for(scored, "guitar", simplify=0)["musicxml"]
+    assert detailed.count("<notehead>slash</notehead>") == 3                 # one per strum
+    simple = score.score_for(scored, "guitar", simplify=1)["musicxml"]
+    assert simple.count("<notehead>slash</notehead>") == 3                   # one per beat it plays on (1, 2 and 4)
+    assert "<step>B</step><octave>4</octave>" in simple                      # on the middle line (G major: B natural)
+
+
+def test_bass_tab():
+    # E1 open, G1 on E string fret 3, A1 open-A, low B0 open, D2 open
+    assert score.bass_tab([28, 31, 33, 23, 38]) == [(4, 0), (4, 3), (3, 0), (5, 0), (2, 0)]
+    # a run up the neck stays on one string rather than jumping about
+    run = score.bass_tab([40, 42, 44, 45])
+    assert len({s for s, _ in run}) <= 2
+    assert score.bass_tab([10]) == [None]                                    # below the low B: no fret
+
+
+def test_bass_tab_in_the_musicxml(scored):
+    root, _ = parse(score.score_for(scored, "bass", simplify=0)["musicxml"])
+    assert len(root.findall(".//staff-details/staff-tuning")) == 5
+    first = root.find(".//note/notations/technical")
+    assert first.find("string").text == "1" and first.find("fret").text == "0"   # G2 = the open G string
