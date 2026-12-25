@@ -28,6 +28,12 @@ const SCORE_STEMS: [string, string][] = [
   ["guitar", "Guitar (chords)"],
   ["bass", "Bass"],
 ];
+const ENGINE_NAMES: Record<string, string> = {
+  basic_pitch: "Basic Pitch",
+  transkun: "Transkun",
+  bytedance: "ByteDance",
+  "aria-amt": "Aria-AMT",
+};
 const SIMPLIFY = ["Detailed", "Simple", "Very simple"];
 const BARS = [-1, 2, 3, 4, 5, 6, 8]; // bars per line (-1: as many as fit)
 const SAVED = "cbl-stems.score";
@@ -325,7 +331,7 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
             <div className="spacer" />
             {data && (
               <span className="muted small-text">
-                {data.key ?? ""} · {data.metre} · notes from {data.engine === "basic_pitch" ? "Basic Pitch" : data.engine.replace("muscriptor-", "MuScriptor ")}
+                {data.key ?? ""} · {data.metre} · notes from {ENGINE_NAMES[data.engine] ?? data.engine.replace("muscriptor-", "MuScriptor ")}
               </span>
             )}
             {data && (

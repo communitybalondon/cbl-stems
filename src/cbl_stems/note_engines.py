@@ -7,7 +7,11 @@ from more than one engine, and the song remembers which one to show (notes.py).
 - "transkun":    Transkun 2.0 (Yujia Yan, MIT): piano only. Trained on solo grand piano
                  (MAESTRO). On O Come All Ye Faithful's piano stem 93% of its note starts
                  sat on an onset in the audio (Basic Pitch 66%), with half as many notes.
-- "muscriptor-small" / "muscriptor-medium": MuScriptor (Kyutai x Mirelo; code MIT, weights
+- "bytedance":   ByteDance's high-resolution piano transcription (Kong et al. 2020; code MIT,
+                 weights CC BY 4.0): piano only, an older network than Transkun.
+- "aria-amt":    Aria-AMT (EleutherAI; code Apache 2.0, weights CC BY-NC-SA 4.0): piano only,
+                 writes notes down like a language model; trained on many kinds of recordings.
+- "muscriptor-small" / "-medium" / "-large": MuScriptor (Kyutai x Mirelo; code MIT, weights
                  CC BY-NC 4.0): trained on real recordings of many instruments; told which
                  instruments to expect per stem. Gated on Hugging Face: accept the licence on
                  the model pages and log in once (`uvx hf auth login`); the files then sit in
@@ -20,6 +24,7 @@ vocals, sung notes joined for vocals), so the comparison is fair.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import time
 import warnings
@@ -47,6 +52,19 @@ ENGINES: dict[str, dict] = {
                  "on the piano stems tried so far.",
         "size_mb": 51,
     },
+    "bytedance": {
+        "name": "ByteDance",
+        "stems": ["piano"],
+        "about": "Piano only. The older standard for grand-piano recordings.",
+        "size_mb": 172,
+    },
+    "aria-amt": {
+        "name": "Aria-AMT",
+        "stems": ["piano"],
+        "about": "Piano only, trained on many kinds of piano recordings. Notes are held for as long as they ring "
+                 "(pedal included), so they look longer.",
+        "size_mb": 447,
+    },
     "muscriptor-small": {
         "name": "MuScriptor (small)",
         "stems": ALL,
@@ -59,6 +77,13 @@ ENGINES: dict[str, dict] = {
         "about": "The larger MuScriptor: often cleaner than small, slower. Can get stuck on bass "
                  "(those stretches are left out).",
         "size_mb": 1228,
+    },
+    "muscriptor-large": {
+        "name": "MuScriptor (large)",
+        "stems": ALL,
+        "about": "The biggest MuScriptor, several times slower than medium. Accept its conditions on its own Hugging "
+                 "Face page first. Needs a graphics card or an Apple chip: far too slow without.",
+        "size_mb": 5466,
     },
 }
 DEFAULT = "basic_pitch"   # the fallback: runs everywhere, nothing to download
@@ -93,6 +118,10 @@ MUSCRIPTOR_FILES = {
     "medium": {"sha256": "ac80adbdf85d87231735fd948af7013441c0afced316c4e9067fd5d8a7fb97ec", "bytes": 1228144472,
                "config": {"model_type": "muscriptor", "variant": "medium", "dim": 1024, "num_heads": 16,
                           "num_layers": 24, "card": 1395}},
+    # (from Hugging Face's public file list, 25 Dec 2026)
+    "large": {"sha256": "ac4eb6ea87dfc26b6ca6b954c6b967ab87ad4c7d08e078b25214f13ed051f397", "bytes": 5465642136,
+              "config": {"model_type": "muscriptor", "variant": "large", "dim": 1536, "num_heads": 24,
+                         "num_layers": 48, "card": 1395}},
 }
 MUSCRIPTOR_PAGE = "https://huggingface.co/MuScriptor/muscriptor-{size}"
 # What each person agrees to (the Hugging Face page's conditions, in short; full text on that page).
@@ -105,7 +134,15 @@ MUSCRIPTOR_CONDITIONS = [
 MUSCRIPTOR_REVISIONS = {   # pinned Hugging Face commits (the owner's downloads, 20 Dec 2026)
     "small": "8c127f603b807520fa465c838e9bfee8a91ada4e",
     "medium": "f32236969308476e01fd3aae67357de5feb05a2d",
+    "large": "8809fdfbed2affa7ade94a7059e746e3880720e7",
 }
+
+BYTEDANCE_URL = ("https://zenodo.org/records/4034264/files/"
+                 "CRNN_note_F1%3D0.9677_pedal_F1%3D0.9186.pth?download=1")
+BYTEDANCE_MD5 = "22b961b77c1878239fec963362097045"      # as published on Zenodo
+ARIA_URL = ("https://huggingface.co/datasets/loubb/aria-midi/resolve/d971117a700627ea99e2f806a2f206ecb026eeee/"
+            "piano-medium-double-1.0.safetensors")
+ARIA_SHA = "089d3129dbe93246aeda55efe668c8a48af08afaf9dd15c64cef0a07c0fb30a4"
 
 TRANSKUN_WHEEL = ("https://files.pythonhosted.org/packages/a2/1f/1e04ac0f04583d593ecca935270401404ad45e88c9db7b"
                   "249b67bde20a1b/transkun-2.0.1-py3-none-any.whl")
@@ -129,6 +166,8 @@ def ready(engine: str) -> bool:
         return True
     if engine == "transkun":
         return (weights_dir() / "transkun" / "2.0.pt").is_file()
+    if engine in PIANO_FILES:
+        return (weights_dir() / PIANO_FILES[engine][0]).is_file()
     if engine.startswith("muscriptor-"):
         return _muscriptor_cached(engine.split("-", 1)[1]) is not None
     return False
@@ -214,6 +253,91 @@ def transkun(stereo: np.ndarray, sr: int, device, log: Callable[[str], None] = p
     return sorted(out, key=lambda n: (n[0], n[2]))
 
 
+# --- ByteDance and Aria-AMT (piano) ---------------------------------------------------------
+# engine: (file under weights_dir, link, checksum: "md5:..." or "sha256:...")
+PIANO_FILES = {
+    "bytedance": ("bytedance/note_pedal.pth", BYTEDANCE_URL, f"md5:{BYTEDANCE_MD5}"),
+    "aria-amt": ("aria-amt/piano-medium-double-1.0.safetensors", ARIA_URL, f"sha256:{ARIA_SHA}"),
+}
+
+
+def _checksum(path: Path, kind: str) -> str:
+    import hashlib
+
+    h = hashlib.new(kind)
+    with open(path, "rb") as f:
+        while block := f.read(1 << 20):
+            h.update(block)
+    return h.hexdigest()
+
+
+def piano_weights(engine: str, log: Callable[[str], None] = print,
+                  should_cancel: Callable[[], bool] | None = None) -> Path:
+    """The engine's weights, downloaded once and checked."""
+    name, url, checksum = PIANO_FILES[engine]
+    kind, wanted = checksum.split(":")
+    target = weights_dir() / name
+    if target.is_file():
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    label, size = ENGINES[engine]["name"], ENGINES[engine]["size_mb"]
+    log(f"Downloading {label} ({size} MB, only once)")
+    shown = [0]
+
+    def progress(done: int, total: int | None, _name: str) -> None:
+        if done - shown[0] > 5e6:
+            shown[0] = done
+            log(f"Downloading {label} ({done / 1e6:.0f} of {size} MB, only once)")
+
+    new = target.with_name(target.name + ".new")      # it only gets its real name once it's checked
+    try:
+        downloads.download_url(url, new, progress, should_cancel)
+    except OSError as e:     # (includes urllib's errors)
+        raise RuntimeError(f"Couldn't download {label}: {e}") from e
+    if _checksum(new, kind) != wanted:
+        new.unlink(missing_ok=True)
+        raise RuntimeError(f"{label} didn't download correctly. Try again.")
+    new.replace(target)
+    return target
+
+
+def piano_model(engine: str, mono: np.ndarray, device, log: Callable[[str], None] = print,
+                progress: Callable[[float], None] | None = None,
+                should_cancel: Callable[[], bool] | None = None) -> list[list[float]]:
+    """ByteDance or Aria-AMT on a piano stem. mono: float audio at 16 kHz."""
+    import torch
+
+    from .separate import Cancelled
+
+    if engine == "bytedance":
+        from .note_models.bytedance import transcribe as net
+    else:
+        from .note_models.aria_amt import transcribe as net
+
+    weights = piano_weights(engine, log, should_cancel)
+    log(f"Finding the notes with {ENGINES[engine]['name']}")
+
+    def stop() -> None:
+        if should_cancel and should_cancel():
+            raise Cancelled()
+
+    def run(dev) -> list[list[float]]:
+        model = net.load(weights, dev)
+        if engine == "bytedance":
+            return net.notes_from(*net.outputs(model, mono, dev, progress, stop))
+        return net.transcribe(model, mono, dev, progress, stop)
+
+    try:
+        found = run(device)
+    except (RuntimeError, NotImplementedError, TypeError) as e:      # e.g. something the Mac's GPU lacks
+        if getattr(device, "type", "cpu") == "cpu":
+            raise
+        log(f"{ENGINES[engine]['name']} on the CPU instead ({type(e).__name__} on {device.type})")
+        found = run(torch.device("cpu"))
+    out = [[round(max(0.0, s), 3), round(e, 3), int(p), round(min(1.0, v), 3)] for s, e, p, v in found if e > s]
+    return sorted(out, key=lambda n: (n[0], n[2]))
+
+
 # --- MuScriptor -----------------------------------------------------------------------------
 _EOS = re.compile(r"chunk (\d+) \(seek=([\d.]+)s\) did not emit EOS")
 
@@ -227,7 +351,12 @@ def muscriptor(stereo: np.ndarray, sr: int, stem: str, size: str, device,
     from .note_models.muscriptor.transcription_model import TranscriptionModel
 
     weights = _muscriptor_weights(size, log)
-    model = TranscriptionModel.load_model(str(weights), device=device)  # fp16 on MPS, fp32 elsewhere
+    if size == "large":    # half precision on every GPU, loaded weight by weight, so it fits on 8 GB cards
+        gpu = getattr(device, "type", "cpu") != "cpu"
+        model = TranscriptionModel.load_model(str(weights), device=device, lean=True,
+                                              dtype=torch.float16 if gpu else torch.float32)
+    else:
+        model = TranscriptionModel.load_model(str(weights), device=device)  # fp16 on MPS, fp32 elsewhere
     x = torch.from_numpy(np.ascontiguousarray(stereo, dtype=np.float32))
     notes, stuck = [], []
     with warnings.catch_warnings(record=True) as caught:
@@ -268,11 +397,41 @@ def _muscriptor_weights(size: str, log: Callable[[str], None]) -> Path:
     log(f"Downloading MuScriptor {size} ({ENGINES['muscriptor-' + size]['size_mb']} MB, only once)")
     try:
         hf_hub_download(repo, "config.json", revision=MUSCRIPTOR_REVISIONS[size])
-        return Path(hf_hub_download(repo, "model.safetensors", revision=MUSCRIPTOR_REVISIONS[size]))
+        with _watch_download(repo, size, log):
+            return Path(hf_hub_download(repo, "model.safetensors", revision=MUSCRIPTOR_REVISIONS[size]))
     except (GatedRepoError, RepositoryNotFoundError) as e:
         raise RuntimeError(
             f"MuScriptor's weights need a Hugging Face sign-in: in Models > Note engines, accept the conditions "
             f"at https://huggingface.co/{repo} and paste an access token, or add the file shared in the church folder.") from e
+
+
+@contextlib.contextmanager
+def _watch_download(repo: str, size: str, log: Callable[[str], None]):
+    """hf_hub_download says nothing while it works: report how big its unfinished file is by now."""
+    import threading
+
+    from huggingface_hub.constants import HF_HUB_CACHE
+
+    blobs = Path(HF_HUB_CACHE) / ("models--" + repo.replace("/", "--")) / "blobs"
+    total = ENGINES[f"muscriptor-{size}"]["size_mb"]
+    done = threading.Event()
+
+    def look() -> None:
+        while not done.wait(2):
+            try:
+                mb = max((f.stat().st_size for f in blobs.glob("*.incomplete")), default=0) / 1e6
+            except OSError:
+                continue
+            if mb > 1:
+                log(f"Downloading MuScriptor {size} ({mb:.0f} of {total} MB, only once)")
+
+    thread = threading.Thread(target=look, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        done.set()
+        thread.join()
 
 
 def add_muscriptor_file(source, name: str = "") -> str:
@@ -294,7 +453,7 @@ def add_muscriptor_file(source, name: str = "") -> str:
     size = next((s for s, f in MUSCRIPTOR_FILES.items() if f["sha256"] == h.hexdigest() and f["bytes"] == total), None)
     if size is None:
         tmp.unlink(missing_ok=True)
-        raise ValueError(f"{name or 'That file'} isn't MuScriptor small or medium (it doesn't match their checksums). "
+        raise ValueError(f"{name or 'That file'} isn't MuScriptor small, medium or large (it doesn't match their checksums). "
                          "Use the model.safetensors file shared in the church folder.")
     d = weights_dir() / f"muscriptor-{size}"
     if d.exists():
@@ -363,6 +522,8 @@ def find(engine: str, stem: str, audio_file: Path, device, *, log: Callable[[str
     if engine == "transkun":
         stereo = audio_io.load(audio_file, 44100, 2)
         notes = transkun(stereo, 44100, device, log, should_cancel)
+    elif engine in PIANO_FILES:
+        notes = piano_model(engine, audio_io.load(audio_file, 16000, 1)[0], device, log, progress, should_cancel)
     else:
         stereo = audio_io.load(audio_file, 44100, 2)
         notes = muscriptor(stereo, 44100, stem, engine.split("-", 1)[1], device, log, progress, should_cancel)

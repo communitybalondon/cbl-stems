@@ -37,7 +37,7 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 - **UI:** Vite + React + TypeScript (same as CBL Loops). HTML Canvas for waveforms and the piano roll. Web Audio API for playback.
 - **Time-stretch for practice speed:** Signalsmith Stretch (MIT, npm `signalsmith-stretch`, runs in an AudioWorklet). One node with 2 channels per stem. The same library can do pitch-shift later for key change.
 
-## Code map (0.11.0)
+## Code map (0.11.1)
 ```
 src/cbl_stems/
   cli.py          command line: app, info, models, download, separate, analyse, notes, add-model, set-default,
@@ -54,10 +54,11 @@ src/cbl_stems/
   chord_engines.py the trained chord finders (Jiang, BTC): weights download (pinned commits + SHA-256),
                   full mix -> per-frame chord scores -> Viterbi with changes only on beats; names
   chord_models/   Jiang 2019 (jiang/, MIT, commit 481f4ce) and BTC (btc/, MIT, commit 2682317), inference code only
-  note_engines.py note engines for the piano roll (M7); MuScriptor from a shared file or an HF token (0.9.5): Basic Pitch (notes.py), Transkun (piano), MuScriptor
-                  small/medium; notes/<engine>/<stem>.json next to Basic Pitch's notes/<stem>.json, choice per
+  note_engines.py note engines for the piano roll (M7); MuScriptor from a shared file or an HF token (0.9.5): Basic Pitch (notes.py), Transkun, ByteDance, Aria-AMT (piano), MuScriptor
+                  small/medium/large; notes/<engine>/<stem>.json next to Basic Pitch's notes/<stem>.json, choice per
                   stem in notes/choice.json
-  note_models/    Transkun 2.0.1 (transkun/, MIT) and MuScriptor 0.4.0 (muscriptor/, code MIT, weights CC BY-NC),
+  note_models/    Transkun 2.0.1 (transkun/, MIT), MuScriptor 0.4.0 (muscriptor/, code MIT, weights CC BY-NC),
+                  ByteDance piano (bytedance/, MIT, weights CC BY), Aria-AMT (aria_amt/, Apache 2.0, weights CC BY-NC-SA),
                   inference code only (no torchaudio, no beat-this)
   pitch_hq.py     high-quality key change: Rubber Band R3 renders of a run's stems per key (pylibrb, GPL),
                   cached in <song>/pitched/<run>/<tag>/; job kind "pitch"; also used by exports
@@ -212,7 +213,7 @@ On first start: the songs folder, download a model (BS-RoFormer SW or HTDemucs 6
 - **Self-updates** (owner, 20 Dec 2026, after M7; done before M8): *(Built 20 Dec 2026 as 0.9.1; see NOTES.md.)* The app checks the public releases repo `communitybalondon/cbl-stems-releases` (owner's choice over a church web page) for a signed `latest.json`, shows what's new and an Update button in the Library, downloads the code package (~4 MB), and the launcher installs it on Restart; if it fails, back to the previous version. Releases: `packaging/release.py` on the owner's Mac (gh). Updates replace the app's code, not the launcher: a launcher change means raising `LAUNCHER_API` (launcher.py) and `MIN_LAUNCHER` (release.py) together, and the apps then offer the new installer instead.
 
 - **M9, split further** (owner, 25 Dec 2026): *(Built 25 Dec 2026 as 0.11.0: guitar from its stem, keys guided by the whole song, near-empty parts go into Rest; see NOTES.md.)* guitar -> electric + acoustic; keys (piano + other) -> piano, digital piano, organ, synth, rest (pads). "Split further" works on stems already separated; the parts add up to the stem. Models: MVSep Mega 53 stems (ZFTurbo, MSST v1.0.21), one ~78 MB BS-RoFormer per instrument (noblebarkrr on HF); no licence stated: private use, link, don't redistribute.
-- **M10, more note engines** (owner, 25 Dec 2026; after M9): MuScriptor Large (gated separately on HF, about 5.6 GB), ByteDance piano (MIT code, weights CC BY 4.0, 172 MB, Zenodo 4034264), aria-amt if its weights' licence allows (code Apache 2.0). YourMT3+: skipped (owner agreed: much weaker in MuScriptor's own tests, GPL, heavy dependencies).
+- **M10, more note engines** (owner, 25 Dec 2026; after M9): *(Built 25 Dec 2026 as 0.11.1: all three; defaults unchanged; see NOTES.md.)* MuScriptor Large (gated separately on HF, about 5.6 GB), ByteDance piano (MIT code, weights CC BY 4.0, 172 MB, Zenodo 4034264), aria-amt if its weights' licence allows (code Apache 2.0). YourMT3+: skipped (owner agreed: much weaker in MuScriptor's own tests, GPL, heavy dependencies).
 - **M11, new interface** (owner, 25 Dec 2026; after M10, as 0.12.0): **look B, Timeline, chosen by the owner**, in light and dark (dark uses option A's colours). Mockups: Design canvas "CBL Stems makeover options", page "Timeline, light and dark". One fixed screen, transport always visible, nothing jumping while loading (measured: panels push each other on song load and when the score opens), not generic "AI-looking". The owner's list:
   - Light/dark is a sun/moon icon without a box, left of Separate again.
   - Four tabs: Stems, Piano roll, Scores, Chords (cifra). Library, Separate again, Models, Export and Quit always in the header.

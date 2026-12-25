@@ -13,8 +13,10 @@ from cbl_stems.jobs import JobManager
 
 
 def test_which_engines_do_which_stems():
-    assert note_engines.for_stem("piano") == ["basic_pitch", "transkun", "muscriptor-small", "muscriptor-medium"]
-    assert "transkun" not in note_engines.for_stem("bass")
+    assert note_engines.for_stem("piano") == [
+        "basic_pitch", "transkun", "bytedance", "aria-amt", "muscriptor-small", "muscriptor-medium", "muscriptor-large"]
+    assert note_engines.for_stem("bass") == ["basic_pitch", "muscriptor-small", "muscriptor-medium", "muscriptor-large"]
+    assert note_engines.for_stem("keys-electric-piano") == note_engines.for_stem("piano")
     assert note_engines.ready("basic_pitch")
 
 
@@ -163,7 +165,7 @@ def test_muscriptor_from_a_shared_file(home, monkeypatch, tmp_path):
         **note_engines.MUSCRIPTOR_FILES["small"], "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)})
     c = TestClient(create_app(JobManager(run_fn=lambda *a: "")))
     info = c.get("/api/note-engines").json()
-    assert [e["id"] for e in info["engines"]] == ["muscriptor-small", "muscriptor-medium"] and info["conditions"]
+    assert [e["id"] for e in info["engines"]] == ["muscriptor-small", "muscriptor-medium", "muscriptor-large"] and info["conditions"]
     up = {"file": ("model.safetensors", io.BytesIO(data))}
     assert c.post("/api/note-engines/file", files=up).status_code == 400          # conditions not accepted
     bad = c.post("/api/note-engines/file?accepted=true", files={"file": ("x.safetensors", io.BytesIO(b"nope"))})
@@ -181,3 +183,173 @@ def test_muscriptor_from_a_shared_file(home, monkeypatch, tmp_path):
 def test_a_bad_token_is_refused():
     with pytest.raises(ValueError, match="hf_"):
         note_engines.save_hf_token("not-a-token")
+
+
+# --- ByteDance, Aria-AMT and MuScriptor large (0.11.1) ---
+def test_bytedance_peaks_and_notes():
+    from cbl_stems.note_models.bytedance import transcribe as bd
+
+    rng = np.random.default_rng(0)
+    x = np.convolve(rng.random(4000), np.hanning(9) / 4, "same").reshape(-1, 40)[:, :8].astype(np.float32)
+    peak, shift = bd.peaks(x, 0.3, 2)
+
+    def original(k, n):       # the loop in piano_transcription_inference
+        v = x[:, k]
+        ok = v[n] > 0.3 and all(v[n - i] >= v[n - i - 1] and v[n + i] >= v[n + i + 1] for i in range(2))
+        return ok
+
+    assert all(peak[n, k] == original(k, n) for k in range(8) for n in range(2, len(x) - 2))
+    assert not peak[:2].any() and not peak[-2:].any() and np.abs(shift).max() <= 0.5
+
+    def bump(at, frames=600, key=39):
+        y = np.zeros((frames, 88), np.float32)
+        for a in at:
+            for i, h in ((-2, 0.2), (-1, 0.6), (0, 0.9), (1, 0.6), (2, 0.2)):
+                y[a + i, key] = h
+        return y
+
+    frame = np.zeros((600, 88), np.float32)
+    frame[100:180, 39] = frame[300:560, 39] = 1.0
+    velocity = np.full((600, 88), 0.5, np.float32)
+    notes = bd.notes_from(bump([100, 300, 400]), bump([178]), frame, velocity)
+    assert [(round(a, 2), round(b, 2), p, v) for a, b, p, v in notes] == [
+        (1.0, 1.78, 60, 0.5), (3.0, 3.99, 60, 0.5), (4.0, 5.6, 60, 0.5)]    # the second is struck again
+
+
+def test_bytedance_network_runs_on_any_length():
+    from cbl_stems.note_models.bytedance import transcribe as bd
+    from cbl_stems.note_models.bytedance.model import NoteModel
+
+    torch.manual_seed(0)
+    model = NoteModel().eval()
+    model.logmel_extractor.melW.data.fill_(0.01)
+    seen = []
+    out = bd.outputs(model, np.random.default_rng(0).standard_normal(16000 * 12).astype(np.float32) * 0.1, "cpu", seen.append)
+    assert [o.shape for o in out] == [(2000, 88)] * 4 and seen[-1] == 1.0       # 12 s, padded to 20
+
+
+def _aria_tokens(notes, start, prompt_until=10000, until=20000):
+    """What a perfect Aria-AMT would write for the 30 s from `start`: (tokens, prompt)."""
+    held = [("prev", p) for a, b, p, v in notes if a < start < b]
+    events = []
+    for a, b, p, v in notes:
+        if b > start and a < start + until:
+            if a >= start:
+                events.append((a - start, 2, p, v))
+            if b < start + until:
+                events.append((b - start, 1, p, v))
+    out = [*held, "<S>"]
+    for t, kind, p, v in sorted(events):
+        out += [("on", p), ("onset", t), ("vel", v)] if kind == 2 else [("off", p), ("onset", t)]
+    return out
+
+
+def test_aria_steps_join_up_to_the_whole_song():
+    from cbl_stems.note_models.aria_amt import transcribe as aria
+
+    rng = np.random.default_rng(3)
+    notes, t = [], 200
+    free = {}                                       # each key is let go before it's struck again
+    while t < 64000:
+        t += int(rng.integers(1, 60)) * 10
+        p, d = int(rng.integers(40, 80)), int(rng.integers(5, 300)) * 10
+        if free.get(p, 0) < t:
+            notes.append((t, t + d, p, int(rng.integers(1, 25)) * 5))
+            free[p] = t + d + 10
+    windows = 7
+    prompts = []
+
+    def step(k, prompt):
+        prompts.append(prompt)
+        whole = _aria_tokens(notes, k * 10000)
+        # the model carries on from its prompt: the same notes, so the same tokens in the same order
+        assert sorted(map(str, prompt)) == sorted(map(str, whole[:len(prompt)])) or k == 0
+        return [*prompt, *whole[len(prompt):]] + (["<E>"] if k == windows - 1 else [])
+
+    tokens = aria.join_steps(windows, step, lambda k: [])
+    found = aria.to_notes(tokens, 80000)[0]
+    assert sorted(map(tuple, found)) == sorted(notes)
+    assert len(prompts) == windows and prompts[0] == ["<S>"]
+
+
+def test_aria_forgets_notes_invented_in_silence():
+    from cbl_stems.note_models.aria_amt import transcribe as aria
+
+    x = np.random.default_rng(0).standard_normal(480000).astype(np.float32) * 0.1
+    x[160000:320000] = 0
+    (a, b), = aria.silences(x)
+    assert abs(a - 10000) < 100 and abs(b - 20000) < 150
+    song = ["<S>", ("on", 60), ("onset", 9000), ("vel", 60), ("on", 64), ("onset", 12000), ("vel", 60),
+            ("off", 60), ("onset", 15000), ("off", 64), ("onset", 16000), ("on", 67), ("onset", 25000), ("vel", 60)]
+    clean = aria.without_silence(song, [(a, b)])
+    assert ("on", 64) not in clean and ("on", 67) in clean and clean[4:6] == [("off", 60), ("onset", aria._nearest(a, 10, 30000))]
+
+
+def test_aria_network_runs():
+    from cbl_stems.note_models.aria_amt import model as net
+    from cbl_stems.note_models.aria_amt import transcribe as aria
+
+    torch.manual_seed(0)
+    model = net.AriaAmt().eval()
+    model.decoder.output.weight.data[aria.IDS["<E>"]] = 0
+    mel = aria.LogMel("cpu")(torch.rand(1, 480000) * 0.1)
+    assert mel.shape == (1, 512, 3000)
+    old, aria.MAX_TOKENS = aria.MAX_TOKENS, 12
+    try:
+        assert len(aria.write(model, mel, ["<S>"])) <= 12
+    finally:
+        aria.MAX_TOKENS = old
+    # one token at a time gives the same scores as all at once
+    ids = torch.randint(0, 3000, (1, 9))
+    with torch.no_grad():
+        audio = model.encoder(mel)
+        whole = model.decoder(ids, model.decoder.start(audio), 0)
+        state = model.decoder.start(audio)
+        model.decoder(ids[:, :5], state, 0)
+        for i in range(5, 9):
+            last = model.decoder(ids[:, i:i + 1], state, i)
+    torch.testing.assert_close(whole, last, atol=1e-4, rtol=1e-4)
+
+
+def test_muscriptor_large_loads_lean_and_the_same(tmp_path):
+    from safetensors.torch import save_file
+
+    from cbl_stems.note_models.muscriptor import transcription_model as tm
+
+    cfg = tm._ModelConfig(dim=64, num_heads=4, num_layers=2, card=1395)
+    torch.manual_seed(0)
+    made = tm._build_model(torch.device("cpu"), cfg)
+    save_file({k: v.contiguous().clone() for k, v in made.state_dict().items()}, str(tmp_path / "model.safetensors"))
+    (tmp_path / "config.json").write_text(json.dumps(cfg.__dict__))
+    path = str(tmp_path / "model.safetensors")
+    usual = tm.TranscriptionModel.load_model(path, device="cpu")
+    lean = tm.TranscriptionModel.load_model(path, device="cpu", lean=True)
+    a, b = usual._model.state_dict(), lean._model.state_dict()
+    assert a.keys() == b.keys() and all(torch.equal(a[k], b[k]) for k in a)
+    assert not any(p.is_meta for p in [*lean._model.parameters(), *lean._model.buffers()])
+    half = tm.TranscriptionModel.load_model(path, device="cpu", lean=True, dtype=torch.float16)._model
+    assert half.linear.weight.dtype == torch.float16
+    assert all(p.dtype == torch.float32 for p in half.condition_provider.parameters())
+    x = (torch.rand(1, 16000 * 5) * 0.1, 16000)
+    say = lambda m: [str(e)[:60] for e in m.transcribe(x, instruments=["voice"]) if "Progress" not in type(e).__name__]  # noqa: E731
+    assert say(usual) == say(lean)
+
+
+def test_piano_weights_are_checked(tmp_path, monkeypatch):
+    import hashlib
+
+    monkeypatch.setenv("CBL_STEMS_MODELS", str(tmp_path))
+    good = b"weights" * 1000
+
+    def fake(url, dest, progress=None, should_cancel=None):
+        progress(7000, 7000, dest.name)
+        dest.write_bytes(good)
+
+    monkeypatch.setattr(note_engines.downloads, "download_url", fake)
+    with pytest.raises(RuntimeError, match="didn't download correctly"):
+        note_engines.piano_weights("bytedance", log=lambda m: None)
+    assert not note_engines.ready("bytedance")
+    monkeypatch.setitem(note_engines.PIANO_FILES, "bytedance",
+                        ("bytedance/x.pth", "http://x", "md5:" + hashlib.md5(good).hexdigest()))
+    assert note_engines.piano_weights("bytedance", log=lambda m: None).read_bytes() == good
+    assert note_engines.ready("bytedance") and not note_engines.ready("aria-amt")

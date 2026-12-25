@@ -4,6 +4,14 @@ What each version brings, in a few lines: the app shows the section for the vers
 next to its Update button. packaging/build.py copies the section into dist/ and refuses to
 build without one. Newest first.
 
+## 0.11.1
+
+- Three more note engines to compare, in each stem's menu in the piano roll: MuScriptor (large) for any stem,
+  and ByteDance and Aria-AMT for pianos (also the piano and electric piano split from the keys).
+- ByteDance (172 MB) and Aria-AMT (447 MB) download the first time you use them. MuScriptor large (5.5 GB) needs its own
+  conditions accepted on its Hugging Face page first: there's a link in Models > Note engines.
+- Your default engines haven't changed. Big downloads now show how far they are.
+
 ## 0.11.0
 
 - New: split a stem further. Press Split on the Guitar track for electric and acoustic guitar, or on Piano or Other

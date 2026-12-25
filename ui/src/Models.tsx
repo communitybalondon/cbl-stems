@@ -545,6 +545,7 @@ function NoteEngines() {
   useEffect(load, [load]);
   if (!data) return null;
   const missing = data.engines.filter((e) => !e.ready);
+  const needed = !data.engines.some((e) => e.ready); // one size is enough: the others are for comparing
   const medium = data.engines.find((e) => e.id === "muscriptor-medium");
 
   async function addFile(f: File) {
@@ -596,13 +597,26 @@ function NoteEngines() {
             {e.ready ? (
               <span className="ok-text">ready{e.from_file ? " (added from a file)" : ""}</span>
             ) : (
-              <span className="muted">not on this computer</span>
+              <span className="muted">
+                not on this computer (
+                <a href={e.page} target="_blank" rel="noreferrer">
+                  its page
+                </a>
+                )
+              </span>
             )}
           </li>
         ))}
       </ul>
+      {missing.length > 0 && !needed && data.signed_in && (
+        <p className="hint">
+          To try another size: open its page, accept its conditions there, then pick it in the piano roll's menu. It downloads
+          the first time it's used.
+        </p>
+      )}
       {missing.length > 0 && (
-        <>
+        <details className="get-engine" open={needed}>
+          <summary className="small-text">{needed ? "How to get it" : "Other ways to get another size"}</summary>
           <div className="conditions">
             <div className="small-text">MuScriptor's conditions, in short:</div>
             <ul className="small-text">
@@ -685,7 +699,7 @@ function NoteEngines() {
               {data.signed_in && <span className="muted small-text">This computer is signed in to Hugging Face already.</span>}
             </div>
           </div>
-        </>
+        </details>
       )}
       {message && <div className="ok-text small-text">{message}</div>}
       {error && <div className="error-text">{error}</div>}

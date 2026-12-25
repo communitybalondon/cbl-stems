@@ -183,7 +183,7 @@ def _remap_single_codebook_keys(state_dict: dict) -> dict:
     return remapped
 
 
-def _build_model(device: torch.device, cfg: _ModelConfig = _DEFAULT_CONFIG) -> LMModel:
+def _build_model(device: torch.device, cfg: _ModelConfig = _DEFAULT_CONFIG, lm_device=None) -> LMModel:
     mel_cond = MelSpectrogramConditioner(
         output_dim=cfg.dim,
         device=device,
@@ -224,9 +224,25 @@ def _build_model(device: torch.device, cfg: _ModelConfig = _DEFAULT_CONFIG) -> L
         # StreamingTransformer kwargs (forwarded via **kwargs)
         num_layers=cfg.num_layers,
         max_period=10000,
-        device=device,
+        device=lm_device or device,   # (CBL Stems: "meta" in _load_lean)
     )
     return model
+
+
+def _load_lean(weights_path: Path, cfg: _ModelConfig, device: torch.device, dtype: torch.dtype) -> LMModel:
+    """CBL Stems' addition, for the large model: the usual way holds it twice in full precision
+    (about 11 GB). Here the network is made without memory, and each weight goes straight from
+    the file to the device in the precision it runs in. The conditioners stay in fp32, as in load_model."""
+    from safetensors import safe_open
+
+    model = _build_model(device, cfg, lm_device="meta")
+    state = {}
+    with safe_open(str(weights_path), framework="pt", device="cpu") as f:
+        for key in f.keys():
+            keep = key.startswith("condition_provider.")
+            state[key] = f.get_tensor(key).to(device=device, dtype=torch.float32 if keep else dtype)
+    model.load_state_dict(_remap_single_codebook_keys(state), assign=True)
+    return model.eval()
 
 
 def _build_instrument_for_program(tokenizer: MT3Tokenizer) -> Callable[[int], str]:
@@ -276,6 +292,7 @@ class TranscriptionModel:
         weights_path: str | Path | None = None,
         device: str | torch.device | None = None,
         dtype: str | torch.dtype | None = None,
+        lean: bool = False,
     ) -> "TranscriptionModel":
         """Load model weights and return a ready-to-use TranscriptionModel.
 
@@ -311,18 +328,21 @@ class TranscriptionModel:
 
         source = _resolve_source(weights_path)
         weights_path = download_if_necessary(source)
-        model = _build_model(device, _resolve_config(source, weights_path))
-        model.eval()
+        if lean:
+            model = _load_lean(Path(weights_path), _resolve_config(source, Path(weights_path)), device, dtype)
+        else:
+            model = _build_model(device, _resolve_config(source, weights_path))
+            model.eval()
 
-        state_dict = load_file(weights_path, device=str(device))
-        state_dict = _remap_single_codebook_keys(state_dict)
-        model.load_state_dict(state_dict)
-        model.to(device)
-        if dtype != torch.float32:
-            model.to(dtype)
-            # Conditioners keep fp32 numerics (log-mel of quiet passages
-            # underflows in fp16); LMModel.forward casts their outputs.
-            model.condition_provider.float()
+            state_dict = load_file(weights_path, device=str(device))
+            state_dict = _remap_single_codebook_keys(state_dict)
+            model.load_state_dict(state_dict)
+            model.to(device)
+            if dtype != torch.float32:
+                model.to(dtype)
+                # Conditioners keep fp32 numerics (log-mel of quiet passages
+                # underflows in fp16); LMModel.forward casts their outputs.
+                model.condition_provider.float()
 
         tokenizer = MT3Tokenizer(
             instrument_vocabulary="MT3_FULL_PLUS",
