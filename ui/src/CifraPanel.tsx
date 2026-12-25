@@ -1,8 +1,7 @@
-import { usePanel } from "./panels";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Job } from "./api";
 import { semitoneLabel, transposeChord, transposeKey, usesFlats } from "./music";
-import { JobProgress } from "./SeparateDialog";
+import { useSaved } from "./panels";
 
 // --- types (cifra.json) ----------------------------------------------------------------
 type ChordAt = { c: string; i: number }; // chord name, index in the word where it's played
@@ -83,9 +82,9 @@ type Props = {
   chords?: unknown; // the song's chords: when they change (another finder), the cifra is read again
 };
 
-// The cifra: lyrics with chords above, following the song as it plays.
+// The Chords tab (cifra): lyrics with chords above, in columns, following the song as it plays.
 export default function CifraPanel({ slug, jobs, position, offset, transpose, capo, setCapo, onSeek, chords }: Props) {
-  const [open, toggleOpen] = usePanel("cifra");
+  const [size, setSize] = useSaved("chordsSize", 20); // px: the words
   const [info, setInfo] = useState<CifraInfo | null>(null);
   const [error, setError] = useState("");
   const [language, setLanguage] = useState("");
@@ -108,7 +107,6 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
 
   const lyricsJob = jobs.find((j) => j.slug === slug && j.kind === "lyrics" && (j.state === "queued" || j.state === "running"));
   const lyricsDone = jobs.filter((j) => j.slug === slug && j.kind === "lyrics" && j.state === "done").length;
-  const failed = [...jobs].reverse().find((j) => j.slug === slug && j.kind === "lyrics" && j.state === "failed");
   useEffect(() => {
     if (lyricsDone) load();
   }, [lyricsDone, load]);
@@ -218,81 +216,102 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
     const el = bodyRef.current?.querySelector(`[data-block="${currentLine}"]`) as HTMLElement | null;
     const box = bodyRef.current;
     if (el && box) {
-      const top = el.offsetTop - box.offsetTop;
-      if (top < box.scrollTop || top > box.scrollTop + box.clientHeight - 60) box.scrollTo({ top: top - 40, behavior: "smooth" });
+      // columns run left to right: bring the line's column into view
+      const r = el.getBoundingClientRect();
+      const b = box.getBoundingClientRect();
+      if (r.left < b.left || r.right > b.right) box.scrollTo({ left: box.scrollLeft + r.left - b.left - 26, behavior: "smooth" });
     }
   }, [currentLine, editMode]);
 
-  if (!info) return <section className="cifra-panel muted">Loading the cifra…</section>;
+  // A mouse wheel turns the columns too.
+  const hasBody = !!cifra;
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const fn = (e: WheelEvent) => {
+      if (Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    };
+    el.addEventListener("wheel", fn, { passive: false });
+    return () => el.removeEventListener("wheel", fn);
+  }, [hasBody]);
+
+  if (!info) return <div className="centre" />;
 
   return (
-    <section className={`cifra-panel ${open ? "" : "collapsed"}`}>
-      <div className="cifra-bar">
-        <h2>
-          <button className="panel-toggle" onClick={toggleOpen} title={open ? "Fold up the cifra" : "Show the cifra"}>
-            {open ? "▾" : "▸"} Cifra
-          </button>
-        </h2>
-        {cifra && shownKey && (
-          <span className="muted small-text">
-            {shownKey}
+    <>
+      <div className="tools">
+        <button className={editMode ? "on" : ""} disabled={!cifra} aria-pressed={editMode} onClick={() => setEditMode((m) => !m)} title="Then click a line or an interlude to change its chords and words">
+          {editMode ? "Done editing" : "Edit chords"}
+        </button>
+        <button onClick={() => setPasteOpen(true)}>Lyrics</button>
+        <button onClick={rebuild} disabled={!cifra || !info.has_words || !!lyricsJob} title="Start over: the found chords on the current lyrics (your chord edits are dropped)">
+          Reset chords
+        </button>
+        <label style={{ marginLeft: 14 }}>
+          Capo
+          <select value={capo} disabled={!cifra} onChange={(e) => setCapo(Number(e.target.value))}>
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((n) => (
+              <option key={n} value={n}>
+                {n === 0 ? "none" : n}
+              </option>
+            ))}
+          </select>
+        </label>
+        {shownKey && (
+          <span className="muted">
+            {capo ? `Play ${shapeKey!.split(" ")[0]} shapes, sounds in ${shownKey}` : `In ${shownKey}`}
             {transpose !== 0 && ` (${semitoneLabel(transpose)})`}
           </span>
         )}
-        <div className="spacer" />
-        {cifra && (
-          <>
-            <label className="muted small-text">
-              Capo{" "}
-              <select value={capo} onChange={(e) => setCapo(Number(e.target.value))}>
-                {[0, 1, 2, 3, 4, 5, 6, 7].map((n) => (
-                  <option key={n} value={n}>
-                    {n === 0 ? "none" : n}
-                    {n > 0 && shownKey ? ` (${transposeKey(shownKey, -n).split(" ")[0]} shapes)` : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button className={`small ${editMode ? "accent-btn" : ""}`} onClick={() => setEditMode((m) => !m)} title="Click a line or an interlude to change its chords (and words)">
-              {editMode ? "Done editing" : "Edit chords"}
-            </button>
-            <button className="small" onClick={() => setPasteOpen(true)}>
-              Lyrics…
-            </button>
-            <button
-              className="small"
-              onClick={copyText}
-              title="Copies the chart with its formatting (chords lined up over the words): paste into Word, Pages or Google Docs; plain text elsewhere"
-            >
-              {copied ? "Copied" : "Copy"}
-            </button>
-            <a className="button small" href={`/api/songs/${encodeURIComponent(slug)}/cifra.pdf?${query}`} target="_blank" rel="noreferrer">
-              PDF
-            </a>
-            <button className="small ghost" onClick={rebuild} disabled={!info.has_words || !!lyricsJob} title="Start over: the detected chords on the current lyrics (your chord edits are dropped)">
-              Reset chords
-            </button>
-          </>
+        <span className="spacer" />
+        <span className="size" role="group" aria-label="Text size">
+          Text size
+          <button className="sq" aria-label="Smaller" onClick={() => setSize(Math.max(12, size - 2))}>
+            −
+          </button>
+          <button className="sq" aria-label="Bigger" onClick={() => setSize(Math.min(40, size + 2))}>
+            +
+          </button>
+        </span>
+        <button
+          onClick={copyText}
+          disabled={!cifra}
+          style={{ minWidth: 72 }}
+          title="Copies the chart with its formatting (chords lined up over the words): paste into Word, Pages or Google Docs; plain text elsewhere"
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+        {cifra ? (
+          <a className="button" href={`/api/songs/${encodeURIComponent(slug)}/cifra.pdf?${query}`} target="_blank" rel="noreferrer">
+            PDF
+          </a>
+        ) : (
+          <button disabled>PDF</button>
         )}
       </div>
 
-      {lyricsJob && <JobProgress job={lyricsJob} showTitle={false} />}
-      {failed && !lyricsJob && <div className="error-text">Finding lyrics failed: {failed.error}</div>}
       {cifra?.lyrics_source === "pasted" && cifra.match != null && cifra.match < 0.7 && (
-        <div className="warning small-text cifra-warn">
-          Only {Math.round(cifra.match * 100)}% of your lyrics were found in the singing: they may be a different version, so the
-          chords can land in the wrong places. Try <b>Lyrics…</b> → <b>Start from what was heard</b> and correct that instead.
+        <div className="cifra-warn">
+          Only {Math.round(cifra.match * 100)}% of your lyrics were found in the singing, so the chords can land in the wrong places. If it's a
+          different version, open <b>Lyrics</b> and choose <b>Start from what was heard</b>.
         </div>
       )}
-      {error && <div className="error-text">{error}</div>}
+      {error && <div className="cifra-warn error-text">{error}</div>}
 
+      {!cifra && lyricsJob && (
+        <div className="centre">
+          <p>Listening for the lyrics…</p>
+        </div>
+      )}
       {!cifra && !lyricsJob && (
-        <div className="cifra-empty">
+        <div className="centre">
           <p>
             Make a chord chart: the lyrics are heard from the vocals stem, and the detected chords are put above the words.
             {!info.model_installed && " The first time, the lyrics model is downloaded (about 1.6 GB)."}
           </p>
-          <div className="buttons left">
+          <div className="row">
             <select value={language} onChange={(e) => setLanguage(e.target.value)}>
               {LANGUAGES.map(([v, l]) => (
                 <option key={v} value={v}>
@@ -303,14 +322,14 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
             <button className="primary" onClick={findLyrics}>
               Find lyrics
             </button>
-            <button onClick={() => setPasteOpen(true)}>Paste lyrics…</button>
+            <button onClick={() => setPasteOpen(true)}>Paste lyrics</button>
           </div>
           {info.pasted_text && <p className="hint">Your pasted lyrics will be used for the lines; the timings still come from listening.</p>}
         </div>
       )}
 
       {cifra && (
-        <div className={`cifra-body ${editMode ? "editing" : ""}`} ref={bodyRef}>
+        <div className={`cifra-body ${editMode ? "editing" : ""}`} ref={bodyRef} style={{ fontSize: size }}>
           {cifra.blocks.map((b, bi) => {
             if (b.type === "section") return <h3 key={bi} data-block={bi}>{b.text}</h3>;
             if (b.type === "break") return <div key={bi} className="cifra-break" />;
@@ -363,7 +382,7 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
           }}
         />
       )}
-    </section>
+    </>
   );
 }
 

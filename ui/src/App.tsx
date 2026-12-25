@@ -5,6 +5,7 @@ import Library from "./Library";
 import Models from "./Models";
 import SongView from "./SongView";
 import { PAGE_ID, useJobs } from "./useJobs";
+import { useTheme } from "./theme";
 import Welcome from "./Welcome";
 
 // Screens, chosen by the address: #/ is the library, #/song/<slug> is a song, #/models the models.
@@ -21,6 +22,7 @@ function useRoute(): string {
 
 export default function App() {
   const route = useRoute();
+  useTheme(); // light / dark: draw everything again, the stems' colours included
   const { jobs, connected, active } = useJobs();
   const [info, setInfo] = useState<EngineInfo | null>(null);
   const [infoError, setInfoError] = useState("");

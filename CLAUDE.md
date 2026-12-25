@@ -37,7 +37,7 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 - **UI:** Vite + React + TypeScript (same as CBL Loops). HTML Canvas for waveforms and the piano roll. Web Audio API for playback.
 - **Time-stretch for practice speed:** Signalsmith Stretch (MIT, npm `signalsmith-stretch`, runs in an AudioWorklet). One node with 2 channels per stem. The same library can do pitch-shift later for key change.
 
-## Code map (0.11.1)
+## Code map (0.12.0)
 ```
 src/cbl_stems/
   cli.py          command line: app, info, models, download, separate, analyse, notes, add-model, set-default,
@@ -101,10 +101,17 @@ ui/                    browser app source (Vite + React + TS); `npm run build` w
   src/player.ts        Web Audio playback: buffer sources at 100%, otherwise Signalsmith Stretch (one node for
                        the pitched stems, one for the drums so key changes can skip them; Keep tone = formant
                        compensation); useBaked() swaps in high-quality renders; A-B loop; click scheduler
-  src/Library.tsx, SeparateDialog.tsx, SongView.tsx, Ruler.tsx (bars + chords), Waveform.tsx, ExportDialog.tsx,
-  CifraPanel.tsx (cifra view/editor), PianoRoll.tsx (canvas piano roll + chord inspector; each stem button has its note-engine menu), ScorePanel.tsx (alphaTab score + cursor), Models.tsx (Models screen + Add a model),
+  src/styles.css       the whole look: colours for light and dark at the top, as CSS variables; fonts/ holds Archivo (OFL)
+  src/theme.ts         light / dark (data-theme on <html>, remembered; index.html sets it before the first paint);
+                       cssColour("--lane") for canvases; stem colours per theme are in api.ts
+  src/SongView.tsx     a song: header with the four tabs, the open tab, Practice panel, Transport. The player, zoom and
+                       keyboard live in Mixdesk; TabView keeps opened tabs in place, hidden and not re-rendered
+  src/Header.tsx (every page), TimeBar.tsx (grid + zoom, for Stems and Piano roll), Transport.tsx (play, clock, whole-song
+  overview, key/tempo/time), Practice.tsx (speed, key, loop, click), Icons.tsx,
+  src/Library.tsx, SeparateDialog.tsx, Ruler.tsx (bars + loop, chords), Waveform.tsx (also the grid lines), ExportDialog.tsx,
+  CifraPanel.tsx (cifra view/editor), PianoRoll.tsx (canvas piano roll + chord inspector + note engines), ScorePanel.tsx (alphaTab score + cursor), Models.tsx (Models screen + Add a model),
   Welcome.tsx (packaged app's first start + songs folder), lifecycle.ts (Quit / Restart), music.ts (transposition),
-  panels.ts (song page sections that fold up), tracks.ts (groups and parts: the same rules as library.py/export.py),
+  panels.ts (how the song page was left: tab, panel, grid, track height), tracks.ts (groups and parts: the same rules as library.py/export.py),
   SplitDialog.tsx
 ```
 
@@ -214,7 +221,7 @@ On first start: the songs folder, download a model (BS-RoFormer SW or HTDemucs 6
 
 - **M9, split further** (owner, 25 Dec 2026): *(Built 25 Dec 2026 as 0.11.0: guitar from its stem, keys guided by the whole song, near-empty parts go into Rest; see NOTES.md.)* guitar -> electric + acoustic; keys (piano + other) -> piano, digital piano, organ, synth, rest (pads). "Split further" works on stems already separated; the parts add up to the stem. Models: MVSep Mega 53 stems (ZFTurbo, MSST v1.0.21), one ~78 MB BS-RoFormer per instrument (noblebarkrr on HF); no licence stated: private use, link, don't redistribute.
 - **M10, more note engines** (owner, 25 Dec 2026; after M9): *(Built 25 Dec 2026 as 0.11.1: all three; defaults unchanged; see NOTES.md.)* MuScriptor Large (gated separately on HF, about 5.6 GB), ByteDance piano (MIT code, weights CC BY 4.0, 172 MB, Zenodo 4034264), aria-amt if its weights' licence allows (code Apache 2.0). YourMT3+: skipped (owner agreed: much weaker in MuScriptor's own tests, GPL, heavy dependencies).
-- **M11, new interface** (owner, 25 Dec 2026; after M10, as 0.12.0): **look B, Timeline, chosen by the owner**, in light and dark (dark uses option A's colours). Mockups: Design canvas "CBL Stems makeover options", page "Timeline, light and dark". One fixed screen, transport always visible, nothing jumping while loading (measured: panels push each other on song load and when the score opens), not generic "AI-looking". The owner's list:
+- **M11, new interface** (owner, 25 Dec 2026; after M10, as 0.12.0): *(Built 25 Dec 2026; see NOTES.md.)* **look B, Timeline, chosen by the owner**, in light and dark (dark uses option A's colours). Mockups: Design canvas "CBL Stems makeover options", page "Timeline, light and dark". One fixed screen, transport always visible, nothing jumping while loading (measured: panels push each other on song load and when the score opens), not generic "AI-looking". The owner's list:
   - Light/dark is a sun/moon icon without a box, left of Separate again.
   - Four tabs: Stems, Piano roll, Scores, Chords (cifra). Library, Separate again, Models, Export and Quit always in the header.
   - Tracks: level, pan, mute, solo, plus piano-roll and score icons that open that tab with that stem selected (none for drums).
@@ -223,7 +230,7 @@ On first start: the songs folder, download a model (BS-RoFormer SW or HTDemucs 6
   - Practice panel: speed buttons snap to 90, 75, 50, 25 % (and back up); the word and number change colour when speed or key is not the original; the key shows the original in brackets; a gear holds Keep tone, Drums keep their pitch, High quality; one-click resets.
 
 ### Future (not planned yet)
-- **Better chords:** *0.8.x: four finders chosen per song (Original = default, Original + notes, Jiang, BTC); analysis.json keeps them all under `chord_sets`. The owner found Original best on his Mac songs, Jiang best on Life is a Highway. 0.8.3 added the piano-roll chord inspector.* Next: chord corrections in the app (they double as test answers).
+- **Better chords:** *0.8.x: four finders chosen per song (Original = default, Original + notes, Jiang, BTC); analysis.json keeps them all under `chord_sets`. The owner found Original best on his Mac songs, Jiang best on Life is a Highway, and Jiang and BTC both better than Original on Come and Let Us Adore Him (25 Dec 2026; he keeps Original as the default). 0.8.3 added the piano-roll chord inspector.* Next: chord corrections in the app (they double as test answers).
 - **Key change quality:** 0.8.2 added an optional Rubber Band R3 render per key (off by default) and drums that keep their pitch; owner to judge.
 - **Chained models:** split drums into kick/snare/toms/cymbals, and vocals into lead and backing.
 - **In-browser "team edition"** (the owner asked about this during M6; first step would be timing BS-RoFormer SW converted to ONNX in Chrome on his Mac): a page hosted on the church site that runs ONNX-converted models with WebGPU, so there is nothing to install. The trade-off is that each new model needs converting before it works.

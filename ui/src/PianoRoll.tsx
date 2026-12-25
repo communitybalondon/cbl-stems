@@ -10,12 +10,11 @@ import {
   type ReactNode,
 } from "react";
 import { stemColour, formatTime, type ChordSegment, type Job } from "./api";
-import { fullName, kindOf } from "./tracks";
+import { fullName, kindOf, shortName } from "./tracks";
 import { chordFromNotes, usesFlats, type NamedChord } from "./music";
-import { ChordStrip } from "./Ruler";
-import { usePanel } from "./panels";
-import { JobProgress } from "./SeparateDialog";
-import { useSize, type View } from "./Waveform";
+import { cssColour, useTheme } from "./theme";
+import TimeBar, { type Zoom } from "./TimeBar";
+import { drawGrid, useSize, type Grid as LineGrid, type GridLines, type View } from "./Waveform";
 
 type NoteFile = { stem: string; run: string; start: number; engine?: string; notes: [number, number, number, number][] };
 type EngineInfo = { id: string; name: string; stems: string[] | null; about: string; size_mb: number; ready: boolean };
@@ -26,24 +25,21 @@ type NotesMeta = {
   defaults?: Record<string, string>; // stem -> what "Find notes" uses now
   catalogue: EngineInfo[];
 };
-const COMPARE_COLOUR = "#f2f4f8"; // the second engine, outlined (compare)
 type Grid = { beats: number[]; downbeats: number[]; numbers: number[] };
 
-const KEYS_WIDTH = 92; // px: the keyboard, at the right edge of the left column
-const BLACK_W = 0.6; // black keys: this share of the keyboard's width (white keys run the full width)
-const LABEL_W = 34; // px: octave names (C2, C3...) to the left of the keys, readable at any zoom
-const GOLD = "#f5b942"; // the chord being looked at (inspector)
+const KEYS_WIDTH = 72; // px: the keyboard, left of the roll
+const BLACK_W = 0.62; // black keys: this share of the keyboard's width (white keys run the full width)
+const GOLD = "#e0a512"; // the chord being looked at (inspector)
 const ROW_MIN = 3; // px per semitone (vertical zoom range)
 const ROW_MAX = 30;
-const PANEL_MIN = 120; // px: height of the scrolling area (drag its bottom edge)
-const PANEL_MAX = 1000;
-const SAVED = "cbl-stems.pianoRoll"; // vertical zoom + panel height, remembered in this browser
+const TIME_ROWS = 57; // px: the bar numbers and chords above the roll
+const SAVED = "cbl-stems.pianoRoll"; // vertical zoom, remembered in this browser
 
-function loadSaved(): { rowPx: number; fit: boolean; panelH: number } {
-  const d = { rowPx: 9, fit: true, panelH: 380 };
+function loadSaved(): { rowPx: number; fit: boolean } {
+  const d = { rowPx: 12, fit: true };
   try {
     const v = JSON.parse(localStorage.getItem(SAVED) ?? "{}");
-    return { rowPx: Number(v.rowPx) || d.rowPx, fit: v.fit ?? d.fit, panelH: Number(v.panelH) || d.panelH };
+    return { rowPx: Number(v.rowPx) || d.rowPx, fit: v.fit ?? d.fit };
   } catch {
     return d;
   }
@@ -61,31 +57,33 @@ export function noteName(midi: number, flats: boolean): string {
 }
 
 type Props = {
+  open: boolean; // the tab is on screen (nothing is drawn while it isn't)
   slug: string;
   jobs: Job[];
-  stems: string[]; // the run's stems
+  stems: string[]; // what plays: the stems, or a split stem's parts
   view: View;
-  duration: number;
   position: number; // what you hear (run time)
   grid: Grid | null;
+  lineGrid: LineGrid | null;
+  lines: GridLines;
+  setLines: (l: GridLines) => void;
   chords?: ChordSegment[]; // the chord strip's chords (run time, as shown after a key change)
   keyName: string | null; // as shown (after key change)
   transpose: number;
-  controlsWidth: number;
+  showing: string; // "Showing bars 41 to 49"
+  across: Zoom;
+  zoomFit: () => void;
+  timeRows: (selected: { start: number; end: number } | null, onChord: (t: number) => void) => ReactNode;
   onSeek: (t: number) => void;
   onTimeWheel: (e: WheelEvent, x: number, width: number) => void;
   onHearNotes?: (notes: number[][] | null) => void; // play these notes along with the song (null = stop)
-  chordsControl?: ReactNode; // the chord finder, at the left of the chord row
-  focus?: { stem: string; n: number } | null; // a stem lane's 🎹 button: show this stem and scroll here
+  focus?: { stem: string; n: number } | null; // a track's piano-roll button: show this stem
 };
 
-// The piano roll: the notes of one or two stems, on the same time axis as the lanes above.
+// The piano roll tab: the notes of one or two stems, on the same time axis as the tracks.
 export default function PianoRoll(props: Props) {
-  const { slug, jobs, stems, view, position, grid, chords, keyName, transpose, controlsWidth, onSeek, onTimeWheel, onHearNotes } =
-    props;
-  const { chordsControl, focus } = props;
-  const [open, toggleOpen, setOpen] = usePanel("pianoRoll");
-  const section = useRef<HTMLElement>(null);
+  const { open, slug, jobs, stems, view, position, grid, lineGrid, lines, chords, keyName, transpose, onSeek, onTimeWheel, onHearNotes, focus } = props;
+  const theme = useTheme();
   const pitched = stems.filter((s) => s !== "drums");
   const pitchedKey = pitched.join(",");
   const [found, setFound] = useState<string[]>([]); // every stem or part with notes
@@ -93,11 +91,12 @@ export default function PianoRoll(props: Props) {
   // Only what the mixer shows now: a split stem's parts in its place.
   const available = useMemo(() => found.filter((s) => pitchedKey.split(",").includes(s)), [found, pitchedKey]);
   const chosen = useMemo(() => {
-    const still = picked.filter((s) => available.includes(s));
+    const still = picked.filter((s) => pitchedKey.split(",").includes(s));
     if (still.length) return still;
     const first = ["piano", "bass", "vocals", "guitar", "other"].flatMap((k) => available.filter((s) => kindOf(s) === k))[0];
-    return first ? [first] : [];
-  }, [picked, available]);
+    const any = first ?? pitchedKey.split(",")[0];
+    return any ? [any] : [];
+  }, [picked, available, pitchedKey]);
   const [files, setFiles] = useState<Record<string, NoteFile>>({}); // key: "stem|engine"
   const [meta, setMeta] = useState<NotesMeta | null>(null);
   const [compareWith, setCompareWith] = useState<string | null>(null); // a second engine, outlined
@@ -107,7 +106,8 @@ export default function PianoRoll(props: Props) {
   const saved = useMemo(loadSaved, []);
   const [zoom, setZoom] = useState(saved.rowPx); // px per semitone when not fitting (may be fractional while wheeling)
   const [fit, setFit] = useState(saved.fit); // fit the notes' range into the panel height
-  const [panelH, setPanelH] = useState(saved.panelH);
+  const scroller = useRef<HTMLDivElement>(null);
+  const panelH = Math.max(120, useSize(scroller).h - TIME_ROWS);
   const [info, setInfo] = useState("");
   const [error, setError] = useState("");
   // The chord inspector: a stretch of time (a chord of the chord strip, or a beat) whose notes
@@ -128,7 +128,6 @@ export default function PianoRoll(props: Props) {
 
   const job = jobs.find((j) => j.slug === slug && j.kind === "notes" && (j.state === "queued" || j.state === "running"));
   const doneCount = jobs.filter((j) => j.slug === slug && (j.kind === "notes" || j.kind === "split") && j.state === "done").length;
-  const failed = [...jobs].reverse().find((j) => j.slug === slug && j.kind === "notes" && j.state === "failed");
   useEffect(() => {
     if (doneCount) load();
   }, [doneCount, load]);
@@ -211,27 +210,18 @@ export default function PianoRoll(props: Props) {
     if (!r.ok) setError((await r.json()).detail ?? "Couldn't save the choice.");
   }
 
-  // A stem lane's 🎹 button: show that stem (if its notes are found) and bring the piano roll into view.
+  // A track's piano-roll button: show that stem.
   useEffect(() => {
     if (!focus) return;
-    setOpen(true);
     setInfo("");
-    if (available.includes(focus.stem)) setChosen([focus.stem]);
-    else setInfo(`No ${fullName(focus.stem)} notes yet: press Find notes.`);
-    section.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setPending(null);
+    setChosen([focus.stem]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.n]);
 
-  /** The engine menu on a stem's button: shows that stem with the chosen engine. */
-  function chipEngine(stem: string, engine: string) {
-    setInfo("");
-    setChosen(chosen[0] === stem ? chosen : [stem]);
-    if (stem !== primary) setPending(null);
-    void pickEngine(stem, engine);
-  }
-
   function toggle(stem: string, e: ReactMouseEvent) {
     setInfo("");
+    setPending(null);
     setChosen(() => {
       const c = chosen; // (what's shown, which may be the default choice)
       if (c.includes(stem)) return c.length > 1 ? c.filter((s) => s !== stem) : c;
@@ -249,7 +239,7 @@ export default function PianoRoll(props: Props) {
       stem: s,
       engine: e,
       notes: files[`${s}|${e}`].notes,
-      colour: compare && k === 1 ? COMPARE_COLOUR : stemColour(s),
+      colour: compare && k === 1 ? cssColour("--i") : stemColour(s), // (a compared engine: outlined in ink)
     }));
   const layerKey = layers.map((l) => `${l.stem}|${l.engine}|${l.notes.length}`).join();
 
@@ -260,7 +250,7 @@ export default function PianoRoll(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [heard, onHearNotes]);
   useEffect(() => () => onHearNotes?.(null), [onHearNotes]);
-  const [lo, hi] = useMemo(() => {
+  const [low, high] = useMemo(() => {
     let a = 127;
     let b = 0;
     for (const l of layers) for (const n of l.notes) {
@@ -271,25 +261,28 @@ export default function PianoRoll(props: Props) {
     return [Math.max(0, a - 2), Math.min(127, b + 2)];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layerKey, transpose]);
+  const rowPx = fit ? clamp(Math.floor(panelH / (high - low + 1)), ROW_MIN, ROW_MAX) : clamp(Math.round(zoom), ROW_MIN, ROW_MAX);
+  // A few more keys above and below when there's room for them, so the roll fills the screen.
+  const room = Math.max(0, Math.ceil(panelH / rowPx) - (high - low + 1));
+  const lo = Math.max(0, low - Math.floor(room / 2));
+  const hi = Math.min(127, high + Math.ceil(room / 2));
   const rows = hi - lo + 1;
-  const rowPx = fit ? clamp(Math.floor(panelH / rows), ROW_MIN, ROW_MAX) : clamp(Math.round(zoom), ROW_MIN, ROW_MAX);
   const height = rows * rowPx;
   useEffect(() => {
     try {
-      localStorage.setItem(SAVED, JSON.stringify({ rowPx: Math.round(zoom), fit, panelH }));
+      localStorage.setItem(SAVED, JSON.stringify({ rowPx: Math.round(zoom), fit }));
     } catch {
       /* private mode etc.: just not remembered */
     }
-  }, [zoom, fit, panelH]);
+  }, [zoom, fit]);
 
   // Vertical zoom keeps the pitch under the mouse (or the middle of the panel) where it is.
-  const scroller = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ pitch: number; y: number } | null>(null);
   function zoomRows(next: number, clientY?: number) {
     const sc = scroller.current;
     if (sc) {
       const r = sc.getBoundingClientRect();
-      const y = clientY === undefined ? Math.min(sc.clientHeight, height) / 2 : clientY - r.top;
+      const y = clientY === undefined ? panelH / 2 : clientY - r.top - TIME_ROWS;
       anchor.current = { pitch: hi + 1 - (sc.scrollTop + y) / rowPx, y };
     }
     setFit(false);
@@ -382,38 +375,32 @@ export default function PianoRoll(props: Props) {
   // Background rows, beat/bar lines and the notes: redrawn when the view or the notes change.
   useEffect(() => {
     const c = staticCanvas.current;
-    if (!c || !size.w) return;
+    if (!c || !size.w || !open) return;
     const dpr = window.devicePixelRatio || 1;
     c.width = Math.round(size.w * dpr);
     c.height = Math.round(height * dpr);
     const g = c.getContext("2d")!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, size.w, height);
+    const [row, inScale, tonic, octave] = ["--row", "--scale", "--tonic", "--gr2"].map(cssColour);
     for (let p = lo; p <= hi; p++) {
       const pc = ((p % 12) + 12) % 12;
-      let fill = BLACK.has(pc) ? "rgba(0,0,0,0.22)" : "rgba(255,255,255,0.015)";
-      if (scale && scale.pcs.has(pc)) fill = pc === scale.tonic ? "rgba(245,185,66,0.10)" : "rgba(245,185,66,0.045)";
-      g.fillStyle = fill;
-      g.fillRect(0, yOf(p), size.w, rowPx);
+      if (BLACK.has(pc)) {
+        g.fillStyle = row;
+        g.fillRect(0, yOf(p), size.w, rowPx);
+      }
+      if (scale?.pcs.has(pc)) {
+        g.fillStyle = pc === scale.tonic ? tonic : inScale;
+        g.fillRect(0, yOf(p), size.w, rowPx);
+      }
       if (pc === 0) {
         // the line between B and C: one per octave, as on the keyboard
-        g.fillStyle = "rgba(255,255,255,0.16)";
-        g.fillRect(0, yOf(p) + rowPx - 1, size.w, 1);
-      } else if (pc === 5) {
-        g.fillStyle = "rgba(255,255,255,0.05)"; // between E and F (no black key there)
+        g.fillStyle = octave;
         g.fillRect(0, yOf(p) + rowPx - 1, size.w, 1);
       }
     }
     const xOf = (t: number) => ((t - view.start) / span) * size.w;
-    if (grid) {
-      const beatPx = grid.beats.length > 1 ? ((grid.beats[grid.beats.length - 1] - grid.beats[0]) / (grid.beats.length - 1) / span) * size.w : 0;
-      if (beatPx >= 6) {
-        g.fillStyle = "rgba(255,255,255,0.04)";
-        for (const t of grid.beats) if (t >= view.start && t <= view.end) g.fillRect(Math.round(xOf(t)), 0, 1, height);
-      }
-      g.fillStyle = "rgba(255,255,255,0.11)";
-      for (const t of grid.downbeats) if (t >= view.start && t <= view.end) g.fillRect(Math.round(xOf(t)), 0, 1, height);
-    }
+    if (lineGrid) drawGrid(g, lineGrid, lines, view, size.w, height, 1);
     // Compare: the second engine's outlines go underneath, so where both engines agree the
     // filled note covers them and only the differences show.
     const order = compare ? [...layers.entries()].reverse() : [...layers.entries()];
@@ -425,10 +412,17 @@ export default function PianoRoll(props: Props) {
         if (pitch < lo || pitch > hi) continue;
         const x = xOf(s);
         const w = Math.max(2, xOf(e) - x - 1);
-        g.globalAlpha = 0.45 + 0.55 * Math.min(1, v * 1.4);
+        g.globalAlpha = 0.5 + 0.5 * Math.min(1, v * 1.4);
         g.fillStyle = colour;
-        if (k === 0) g.fillRect(x, yOf(pitch) + 1, w, rowPx - 2);
-        else {
+        if (k === 0) {
+          g.fillRect(x, yOf(pitch) + 1, w, rowPx - 2);
+          if (theme === "light" && rowPx >= 6 && w >= 4) {
+            g.globalAlpha *= 0.55; // an edge, so notes stay apart on the light background
+            g.strokeStyle = "#16181a";
+            g.lineWidth = 1;
+            g.strokeRect(x + 0.5, yOf(pitch) + 1.5, w - 1, rowPx - 3);
+          }
+        } else {
           g.strokeStyle = colour; // the second stem (or engine): outlined, so both stay readable
           g.lineWidth = 1.5;
           g.strokeRect(x + 0.75, yOf(pitch) + 1.75, w - 1.5, rowPx - 3.5);
@@ -437,21 +431,22 @@ export default function PianoRoll(props: Props) {
     });
     g.globalAlpha = 1;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [size.w, height, view.start, span, grid, layerKey, transpose, lo, hi, rowPx, scale]);
+  }, [open, theme, size.w, height, view.start, span, lineGrid, lines, layerKey, transpose, lo, hi, rowPx, scale]);
 
   // Notes sounding now: lit on the roll and on the keyboard (every frame while playing).
   const sounding = useMemo(() => {
     const out: { pitch: number; stem: string; k: number; s: number; e: number }[] = [];
+    if (!open) return out;
     layers.forEach((l, k) => {
       for (const [s, e, p] of l.notes) if (s <= position && position < e) out.push({ pitch: p + transpose, stem: l.stem, k, s, e });
     });
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [position, layerKey, transpose]);
+  }, [open, position, layerKey, transpose]);
 
   useEffect(() => {
     const c = liveCanvas.current;
-    if (!c || !size.w) return;
+    if (!c || !size.w || !open) return;
     const dpr = window.devicePixelRatio || 1;
     if (c.width !== Math.round(size.w * dpr) || c.height !== Math.round(height * dpr)) {
       c.width = Math.round(size.w * dpr);
@@ -464,9 +459,9 @@ export default function PianoRoll(props: Props) {
     if (inspect && inspected) {
       const a = xOf(inspect.start);
       const b = xOf(inspect.end);
-      g.fillStyle = "rgba(245,185,66,0.07)";
+      g.fillStyle = "rgba(224,165,18,0.12)";
       g.fillRect(a, 0, b - a, height);
-      g.fillStyle = "rgba(245,185,66,0.6)";
+      g.fillStyle = "rgba(224,165,18,0.8)";
       g.fillRect(Math.round(a), 0, 1, height);
       g.fillRect(Math.round(b), 0, 1, height);
       g.strokeStyle = GOLD;
@@ -477,17 +472,17 @@ export default function PianoRoll(props: Props) {
       }
     }
     for (const n of sounding) {
-      g.fillStyle = "rgba(255,255,255,0.85)";
+      g.fillStyle = theme === "light" ? "rgba(22,24,26,0.8)" : "rgba(255,255,255,0.9)";
       g.fillRect(xOf(n.s), yOf(n.pitch) + 1, Math.max(2, xOf(n.e) - xOf(n.s) - 1), rowPx - 2);
     }
     if (position >= view.start && position <= view.end) {
-      g.fillStyle = "#fff";
+      g.fillStyle = cssColour("--ph");
       g.fillRect(Math.round(xOf(position)), 0, 2, height);
     }
     // keyboard
     const kc = keysCanvas.current;
     if (!kc) return;
-    const KW = LABEL_W + KEYS_WIDTH;
+    const KW = KEYS_WIDTH;
     if (kc.width !== Math.round(KW * dpr) || kc.height !== Math.round(height * dpr)) {
       kc.width = Math.round(KW * dpr);
       kc.height = Math.round(height * dpr);
@@ -511,42 +506,42 @@ export default function PianoRoll(props: Props) {
       const bottom = isBlack(p - 1) ? yOf(p - 1) + rowPx / 2 : yOf(p) + rowPx;
       const y0 = Math.max(0, top);
       const y1 = Math.min(height, bottom);
-      kg.fillStyle = keyColour(p, "#e3e5ea");
-      kg.fillRect(LABEL_W, y0, KEYS_WIDTH, y1 - y0);
-      kg.fillStyle = "#8d929c"; // the gap to the key below
-      kg.fillRect(LABEL_W, Math.round(y1) - 1, KEYS_WIDTH, 1);
+      kg.fillStyle = keyColour(p, "#fff");
+      kg.fillRect(0, y0, KEYS_WIDTH, y1 - y0);
+      kg.fillStyle = "#a9adb0"; // the gap to the key below
+      kg.fillRect(0, Math.round(y1) - 1, KEYS_WIDTH, 1);
     }
     // Black keys on top: shorter, so they stop well before the roll.
     for (let p = lo; p <= hi; p++) {
       if (!isBlack(p)) continue;
       const y = yOf(p);
       kg.fillStyle = keyColour(p, "#16181c");
-      kg.fillRect(LABEL_W, y + 0.5, KEYS_WIDTH * BLACK_W, Math.max(1, rowPx - 1));
+      kg.fillRect(0, y + 0.5, KEYS_WIDTH * BLACK_W, Math.max(1, rowPx - 1));
       if (!lit.get(p) && !inspected?.pitches.has(p) && rowPx >= 6) {
-        kg.fillStyle = "rgba(255,255,255,0.12)"; // a little shine, so the key reads as raised
-        kg.fillRect(LABEL_W + KEYS_WIDTH * BLACK_W - 3, y + 1.5, 2, Math.max(1, rowPx - 3));
+        kg.fillStyle = "rgba(255,255,255,0.14)"; // a little shine, so the key reads as raised
+        kg.fillRect(KEYS_WIDTH * BLACK_W - 3, y + 1.5, 2, Math.max(1, rowPx - 3));
       }
     }
-    kg.font = "10px -apple-system, sans-serif";
+    kg.font = "11px Archivo, sans-serif";
     kg.textBaseline = "middle";
     for (let p = lo; p <= hi; p++) {
       const pc = ((p % 12) + 12) % 12;
       const y = yOf(p);
       const named = lit.get(p) || inspected?.pitches.has(p);
-      if (pc === 0) {
+      if (pc === 0 && !named) {
         kg.textAlign = "right";
-        kg.fillStyle = "#8a8f9a";
-        kg.fillText(noteName(p, flats), LABEL_W - 5, clamp(y + rowPx / 2, 6, height - 6));
+        kg.fillStyle = "#42464a";
+        kg.fillText(noteName(p, flats), KEYS_WIDTH - 5, clamp(y + rowPx / 2, 6, height - 6));
       }
       // the name on a lit key (when the rows are tall enough to read it)
       if (named && rowPx >= 9) {
         kg.textAlign = "right";
         kg.fillStyle = "#111";
-        kg.fillText(noteName(p, flats), LABEL_W + KEYS_WIDTH - 4, y + rowPx / 2);
+        kg.fillText(noteName(p, flats), KEYS_WIDTH - 4, y + rowPx / 2);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sounding, position, size.w, height, view.start, span, lo, hi, rowPx, flats, inspect, inspected]);
+  }, [open, theme, sounding, position, size.w, height, view.start, span, lo, hi, rowPx, flats, inspect, inspected]);
 
   // Wheel over the roll: same as over the lanes (pinch/Cmd+scroll zooms, sideways scroll moves).
   useEffect(() => {
@@ -580,20 +575,6 @@ export default function PianoRoll(props: Props) {
     return () => el.removeEventListener("wheel", fn);
   }, []);
 
-  // Drag the bar under the roll to make the panel taller or shorter.
-  function startResize(e: ReactMouseEvent) {
-    e.preventDefault();
-    const y0 = e.clientY;
-    const h0 = Math.min(panelH, height);
-    const move = (m: MouseEvent) => setPanelH(clamp(h0 + m.clientY - y0, PANEL_MIN, PANEL_MAX));
-    const up = () => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-    };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
-  }
-
   // A click on the roll looks at the chord there (its notes outlined and lit, and named),
   // and moves the playhead; on a note it also says which note it is.
   function onClick(e: ReactMouseEvent<HTMLDivElement>) {
@@ -616,246 +597,210 @@ export default function PianoRoll(props: Props) {
   }
 
   const missing = pitched.filter((s) => !available.includes(s));
+  const engineChoices = primary && meta ? meta.catalogue.filter((c) => c.stems === null || c.stems.includes(kindOf(primary))) : [];
+  const engineShown = primary ? (pending ?? engineOf(primary) ?? meta?.defaults?.[primary] ?? "basic_pitch") : "";
+  const others = primary ? (meta?.engines[primary] ?? []).filter((e) => e !== engineOf(primary)) : [];
+  const tall: Zoom = {
+    value: fit ? 0 : clamp((rowPx - ROW_MIN) / (ROW_MAX - ROW_MIN), 0, 1),
+    set: (x) => zoomRows(ROW_MIN + x * (ROW_MAX - ROW_MIN)),
+    less: () => zoomRows(rowPx - 2),
+    more: () => zoomRows(rowPx + 2),
+  };
 
   return (
-    <section className={`piano-roll ${open ? "" : "collapsed"}`} ref={section}>
-      <div className="pr-head" style={{ gridTemplateColumns: `${controlsWidth}px 1fr` }}>
-        <div className="pr-title">
-          <h2>
-            <button className="panel-toggle" onClick={toggleOpen} title={open ? "Fold up the piano roll" : "Show the piano roll"}>
-              {open ? "▾" : "▸"} Piano roll
-            </button>
-          </h2>
-          <span className="pr-vzoom" title="Vertical zoom (also Option+scroll on the roll, or pinch over the keyboard)">
-            <button className="zb" title="Shorter notes (see more octaves)" onClick={() => zoomRows(rowPx - 2)}>
-              −
-            </button>
-            <input
-              type="range"
-              min={ROW_MIN}
-              max={ROW_MAX}
-              step={1}
-              value={rowPx}
-              onChange={(e) => zoomRows(Number(e.target.value))}
-              aria-label="Vertical zoom"
-            />
-            <button className="zb" title="Taller notes" onClick={() => zoomRows(rowPx + 2)}>
-              +
-            </button>
-            <button
-              className={`zb fit ${fit ? "on" : ""}`}
-              title="Fit all the notes into the panel height"
-              onClick={() => setFit(true)}
-            >
-              Fit
-            </button>
-          </span>
+    <>
+      <div className="tools">
+        <div className="set">
+        {pitched.map((s) => (
+          <button
+            key={s}
+            className={`chip ${chosen.includes(s) ? "picked" : ""} ${available.includes(s) ? "" : "none"}`}
+            style={{ "--c": stemColour(s) } as CSSProperties}
+            aria-pressed={chosen.includes(s)}
+            onClick={(e) => toggle(s, e)}
+            title={available.includes(s) ? "Show these notes (Shift + click: on top of the ones shown)" : "Notes not found yet"}
+          >
+            <span className="name">{shortName(s)}</span>
+          </button>
+        ))}
         </div>
-        <div className="pr-tools">
-          {pitched.map((s) => {
-            const has = available.includes(s);
-            const on = chosen.includes(s);
-            const options = meta ? meta.catalogue.filter((c) => c.stems === null || c.stems.includes(kindOf(s))) : [];
-            const shown = s === primary && pending ? pending : engineOf(s);
-            return (
-              <span
-                key={s}
-                className={`stem-chip-group ${on ? "on" : ""} ${has ? "" : "none"}`}
-                style={{ "--c": stemColour(s) } as CSSProperties}
-              >
-                <button
-                  className="stem-chip-name"
-                  disabled={!has}
-                  onClick={(e) => toggle(s, e)}
-                  title={has ? "Show this stem (Shift-click: show it on top of the current one)" : "Notes not found yet: press Find notes"}
-                >
-                  {fullName(s)}
-                </button>
-                {has && options.length > 1 && (
-                  <select
-                    className="chip-engine"
-                    value={shown ?? ""}
-                    onChange={(e) => chipEngine(s, e.target.value)}
-                    title={`How the ${fullName(s)} notes are found (saved for this song; MIDI export and the 'Original + notes' chords use it too)`}
-                  >
-                    {options.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                        {meta?.engines[s]?.includes(c.id) ? "" : " · not run yet"}
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </span>
-            );
-          })}
-          {primary && meta && !pending && previous[primary] && previous[primary] !== engineOf(primary) && meta.engines[primary]?.includes(previous[primary]) && (
-            <button
-              className="small"
-              title="A/B: swap back and forth between the two engines (same view, same spot)"
-              onClick={() => void pickEngine(primary, previous[primary])}
-            >
-              ⇄ {engineName(previous[primary])}
-            </button>
-          )}
-          {primary && meta && !pending && (meta.engines[primary]?.length ?? 0) > 1 && (
-            <label className="small-text pr-compare" title="Draw a second engine's notes outlined on top, to see where they differ">
-              Compare
-              <select value={compare ?? ""} onChange={(e) => setCompareWith(e.target.value || null)}>
-                <option value="">—</option>
-                {meta.engines[primary]
-                  .filter((e) => e !== engineOf(primary))
-                  .map((e) => (
-                    <option key={e} value={e}>
-                      {engineName(e)} (outlined)
-                    </option>
-                  ))}
-              </select>
-            </label>
-          )}
-          {layers.length > 0 && (
-            <button
-              className={`toggle-btn small ${hear ? "on" : ""}`}
-              onClick={() => setHear((h) => !h)}
-              title="Hear the notes: a simple piano sound plays the shown notes along with the song. Solo or mute the stem to compare."
-            >
-              ♪ Hear notes
-            </button>
-          )}
-          {layers[0] && (
-            <span className="muted small-text">
-              {layers[0].notes.length} notes{compare && layers[1] ? ` · ${engineName(compare)}: ${layers[1].notes.length}` : ""}
-            </span>
-          )}
-          <div className="spacer" />
-          {inspect && inspected && (
-            <span className="pr-chord" title="The notes of the shown stems in the marked stretch (Esc to close)">
-              {inspect.label && (
-                <>
-                  <span className="muted">Chord strip</span> <strong>{inspect.label}</strong>
-                  <span className="muted"> · </span>
-                </>
-              )}
-              <span className="muted">Notes</span>{" "}
-              {inspected.named ? (
-                <>
-                  <strong className="gold">{inspected.named.name}</strong>{" "}
-                  <span className="muted">({inspected.named.tones.join(" ")})</span>
-                  {inspected.named.extras.length > 0 && (
-                    <span className="muted small-text" title="Also played, not in that chord shape">
-                      {" "}
-                      + {inspected.named.extras.join(" ")}
-                    </span>
-                  )}
-                </>
-              ) : (
-                <span className="muted">none in the shown stems</span>
-              )}
-              <button className="zb" title="Close (Esc)" onClick={() => setInspect(null)}>
-                ✕
-              </button>
-            </span>
-          )}
-          {info && <span className="pr-info">{info}</span>}
-          {upgradeTo && !job && (
-            <button
-              className="small primary"
-              onClick={() => findNotes(upgrade)}
-              title={`These notes were found before ${engineName(upgradeTo)} was the default. Find them again with it (the old ones stay in each stem's menu).`}
-            >
-              Find with {engineName(upgradeTo)} ({upgrade.map(fullName).join(", ")})
-            </button>
-          )}
-          {missing.length > 0 && !job && (
-            <button className={available.length ? "small" : "small primary"} onClick={() => findNotes(missing)}>
-              Find notes{available.length ? ` (${missing.map(fullName).join(", ")})` : ""}
-            </button>
-          )}
-          {chosen.map((s) => (
+        <div className="set right">
+        <label title="How these notes are found (kept for this song; MIDI, scores and the 'Original + notes' chords use it too)">
+          Notes from
+          <select value={engineShown} disabled={!primary || !meta || !!job} onChange={(e) => primary && void pickEngine(primary, e.target.value)}>
+            {engineChoices.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+                {primary && meta?.engines[primary]?.includes(c.id) ? "" : ", not run yet"}
+              </option>
+            ))}
+          </select>
+        </label>
+        {primary && !pending && previous[primary] && previous[primary] !== engineOf(primary) && meta?.engines[primary]?.includes(previous[primary]) && (
+          <button title={`Swap with ${engineName(previous[primary])}, at the same spot`} onClick={() => void pickEngine(primary, previous[primary])}>
+            A/B
+          </button>
+        )}
+        {upgradeTo ? (
+          <button
+            className="primary"
+            disabled={!!job}
+            onClick={() => void findNotes(upgrade)}
+            title={`Found before ${engineName(upgradeTo)} was the default: ${upgrade.map(fullName).join(", ")}. The old notes are kept.`}
+          >
+            Find with {engineName(upgradeTo)}
+          </button>
+        ) : (
+          <button
+            className="ghost"
+            disabled={!!job || !primary || !available.includes(primary)}
+            onClick={() => primary && void findNotes([primary], engineOf(primary) ?? undefined)}
+            title="Find these notes again with the same engine"
+          >
+            Find again
+          </button>
+        )}
+        <button
+          className={hear ? "on" : ""}
+          aria-pressed={hear}
+          disabled={!layers.length}
+          onClick={() => setHear((h) => !h)}
+          title="A simple piano sound plays these notes along with the song. Solo or mute the stem to compare."
+        >
+          Hear notes
+        </button>
+        <select
+          value={compare ?? ""}
+          disabled={!others.length}
+          aria-label="Compare with another engine"
+          onChange={(e) => setCompareWith(e.target.value || null)}
+          title={others.length ? "Outline another engine's notes on top, to see where they differ" : "Find these notes with another engine first, then compare them here"}
+        >
+          <option value="">Compare</option>
+          {others.map((e) => (
+            <option key={e} value={e}>
+              With {engineName(e)}
+            </option>
+          ))}
+        </select>
+        {chosen
+          .filter((s) => available.includes(s))
+          .map((s) => (
             <a
               key={s}
-              className="button small"
+              className="button"
               href={`/api/songs/${encodeURIComponent(slug)}/notes/${encodeURIComponent(s)}.mid?transpose=${transpose}&engine=${encodeURIComponent(engineOf(s) ?? "basic_pitch")}`}
               title={`MIDI file of the ${fullName(s)} notes${transpose ? ", in the changed key" : ""}`}
             >
-              MIDI {fullName(s)}
+              MIDI{chosen.length > 1 ? ` ${fullName(s)}` : ""}
             </a>
           ))}
-          {available.length > 0 && !job && (
-            <button
-              className="small ghost"
-              onClick={() => primary && findNotes([primary], engineOf(primary) ?? undefined)}
-              title="Find the shown stem's notes again with the same engine"
-            >
-              Find again
-            </button>
-          )}
         </div>
       </div>
-      {primary && meta && pending &&
-        (() => {
-          const e = meta.catalogue.find((c) => c.id === pending);
-          return (
-            <div className="pr-pending">
-              <button className="small primary" disabled={!!job} onClick={() => void findNotes([primary], pending)}>
-                Find the {fullName(primary)} notes with {engineName(pending)}
-              </button>
-              <span className="muted small-text">
-                {e?.about}
-                {e && !e.ready && e.size_mb ? ` Downloads ${e.size_mb} MB the first time.` : ""}
-              </span>
-              <button className="small ghost" onClick={() => setPending(null)}>
-                Cancel
-              </button>
+
+      <TimeBar
+        lines={lines}
+        setLines={props.setLines}
+        hasBeats={!!grid}
+        showing={props.showing}
+        across={props.across}
+        tall={tall}
+        onFit={() => {
+          props.zoomFit();
+          setFit(true);
+        }}
+      >
+        {inspect && inspected ? (
+          <span className="pr-chord" title="The notes shown in the marked stretch (Esc to close)">
+            {inspect.label && (
+              <>
+                <span className="muted">Chord</span> <strong>{inspect.label}</strong> <span className="muted">Notes</span>
+              </>
+            )}
+            {inspected.named ? (
+              <>
+                <strong>{inspected.named.name}</strong>
+                <span className="muted">
+                  {inspected.named.tones.join(" ")}
+                  {inspected.named.extras.length > 0 && ` + ${inspected.named.extras.join(" ")}`}
+                </span>
+              </>
+            ) : (
+              <span className="muted">none here</span>
+            )}
+            <button className="sq ghost" title="Close (Esc)" aria-label="Close" onClick={() => setInspect(null)}>
+              ×
+            </button>
+          </span>
+        ) : (
+          layers[0] && (
+            <span>
+              {layers[0].notes.length} notes{compare && layers[1] ? `, ${engineName(compare)} ${layers[1].notes.length}` : ""}
+            </span>
+          )
+        )}
+        {info && <span className="pr-info">{info}</span>}
+        {error && <span className="error-text">{error}</span>}
+      </TimeBar>
+
+      <div className="roll-area" style={{ "--controls": `${KEYS_WIDTH}px` } as CSSProperties}>
+        <div className="timeline" ref={scroller}>
+          <div className="timeline-inner">
+            {props.timeRows(inspect, (t) => inspectAt(t + 0.001))}
+            <div className="pr-body" style={{ height }}>
+              <div className="pr-side">
+                <canvas ref={keysCanvas} style={{ width: KEYS_WIDTH, height }} />
+              </div>
+              <div className="pr-roll" ref={rollBox} onMouseDown={onClick}>
+                <canvas ref={staticCanvas} style={{ width: "100%", height }} />
+                <canvas ref={liveCanvas} style={{ width: "100%", height }} className="pr-live" />
+              </div>
             </div>
-          );
-        })()}
-      {job && <JobProgress job={job} showTitle={false} />}
-      {failed && !job && <div className="error-text">Finding notes failed: {failed.error}</div>}
-      {error && <div className="error-text">{error}</div>}
-      {available.length === 0 && !job && (
-        <p className="muted small-text pr-empty">
-          Find the notes each stem plays, to learn parts. Bass and vocals are shown one note at a time; piano, guitar and other
-          with their chords. Takes a few seconds per stem.
-        </p>
-      )}
-      {layers.length > 0 && chords && chords.length > 0 && (
-        <div className="pr-chords" style={{ gridTemplateColumns: `${controlsWidth}px 1fr` }}>
-          <div className="pr-chords-label muted small-text" title="Click a chord in the strip to see its notes">
-            {chordsControl ?? "Chords · click one for its notes"}
           </div>
-          <ChordStrip
-            segments={chords}
-            view={view}
-            position={position}
-            selected={inspect}
-            onSeek={(t) => {
-              inspectAt(t + 0.001);
-              onSeek(t);
-            }}
-          />
         </div>
-      )}
-      {/* always in the page (hidden while empty), so its width is measured from the start */}
-      {(
-        <div
-          className="pr-scroll"
-          ref={scroller}
-          style={{ display: layers.length ? undefined : "none", height: Math.min(panelH, height) + 1 }}
-        >
-          <div className="pr-body" style={{ gridTemplateColumns: `${controlsWidth}px 1fr`, height }}>
-            <div className="pr-side">
-              <canvas ref={keysCanvas} style={{ width: LABEL_W + KEYS_WIDTH, height }} />
-            </div>
-            <div className="pr-roll" ref={rollBox} onMouseDown={onClick}>
-              <canvas ref={staticCanvas} style={{ width: "100%", height }} />
-              <canvas ref={liveCanvas} style={{ width: "100%", height }} className="pr-live" />
+        {primary && meta && !available.includes(primary) && !pending && (
+          <div className="roll-over">
+            <div className="centre">
+              <p>
+                {job
+                  ? "Finding the notes…"
+                  : `The ${fullName(primary)} notes aren't found yet. It takes from a few seconds to a few minutes, depending on what finds them.`}
+              </p>
+              {!job && (
+                <div className="row">
+                  <button className="primary" onClick={() => void findNotes([primary])}>
+                    Find the {fullName(primary)} notes
+                  </button>
+                  {missing.length > 1 && (
+                    <button onClick={() => void findNotes(missing)} title={missing.map(fullName).join(", ")}>
+                      Find all {missing.length} missing
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
-        </div>
-      )}
-      {layers.length > 0 && <div className="pr-resize" onMouseDown={startResize} title="Drag to make the piano roll taller or shorter" />}
-    </section>
+        )}
+      {primary && meta && pending && !job &&
+          (() => {
+            const e = meta.catalogue.find((c) => c.id === pending);
+            return (
+              <div className="pop">
+                <p>
+                  {e?.about}
+                  {e && !e.ready && e.size_mb ? ` Downloads ${e.size_mb} MB the first time.` : ""}
+                </p>
+                <div className="row">
+                  <button className="primary" onClick={() => void findNotes([primary], pending)}>
+                    Find the {fullName(primary)} notes with {engineName(pending)}
+                  </button>
+                  <button onClick={() => setPending(null)}>Cancel</button>
+                </div>
+              </div>
+            );
+          })()}
+      </div>
+    </>
   );
 }
 

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Job } from "./api";
-import { usePanel } from "./panels";
-import { groupOf, kindOf, shortName } from "./tracks";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { stemColour, type Job } from "./api";
+import { useTheme } from "./theme";
+import { kindOf, shortName } from "./tracks";
 
-// The Score panel (M8): a stem's notes as sheet music, drawn by alphaTab from the MusicXML the
+// The Scores tab (M8): a stem's notes as sheet music, drawn by alphaTab from the MusicXML the
 // engine writes (score.py). The cursor follows what you hear; clicking a note jumps there.
 
 type ScoreData = {
@@ -22,12 +22,9 @@ type ScoreData = {
 };
 type BeatBox = { tick: number; x: number; y: number; h: number; system: number };
 
-const SCORE_STEMS: [string, string][] = [
-  ["vocals", "Vocals (lead sheet)"],
-  ["piano", "Piano"],
-  ["guitar", "Guitar (chords)"],
-  ["bass", "Bass"],
-];
+const SCORE_KINDS = ["vocals", "piano", "guitar", "bass"];
+/** Whether a stem (or a split stem's part) can be written as a score. */
+export const hasScore = (track: string): boolean => SCORE_KINDS.includes(kindOf(track));
 const ENGINE_NAMES: Record<string, string> = {
   basic_pitch: "Basic Pitch",
   transkun: "Transkun",
@@ -39,6 +36,7 @@ const BARS = [-1, 2, 3, 4, 5, 6, 8]; // bars per line (-1: as many as fit)
 const SAVED = "cbl-stems.score";
 
 type Props = {
+  open: boolean; // the tab is on screen
   slug: string;
   jobs: Job[];
   stems: string[]; // the run's stems
@@ -47,6 +45,7 @@ type Props = {
   transpose: number;
   metre: string | null; // the time signature chosen in the info strip (null = detected)
   onSeek: (t: number) => void; // run time
+  focus?: { stem: string; n: number } | null; // a track's score button: show this one
 };
 
 /** Linear interpolation over a sorted array (like numpy.interp). */
@@ -65,7 +64,8 @@ function interp(x: number, xs: number[], ys: number[]): number {
   return ys[lo] + ((x - xs[lo]) * (ys[hi] - ys[lo])) / (xs[hi] - xs[lo] || 1);
 }
 
-export default function ScorePanel({ slug, jobs, stems, position, offset, transpose, metre, onSeek }: Props) {
+export default function ScorePanel({ open, slug, jobs, stems, position, offset, transpose, metre, onSeek, focus }: Props) {
+  useTheme(); // the stems' colours
   const saved = useMemo(() => {
     try {
       return JSON.parse(localStorage.getItem(SAVED) ?? "{}") as {
@@ -79,14 +79,15 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
       return {};
     }
   }, []);
-  const [open, toggleOpen] = usePanel("score", false);
-  const [wanted, setStem] = useState(saved.stem ?? "vocals");
-  // the stem asked for if this song has it, else the first that has a score
+  const [wanted, setStem] = useState((focus && hasScore(focus.stem) ? focus.stem : saved.stem) ?? "vocals");
+  useEffect(() => {
+    if (focus && hasScore(focus.stem)) setStem(focus.stem);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.n]);
+  // the one asked for if this song has it, else the first that has a score
   // (a split stem's parts are offered in its place: each guitar, the piano of the keys...)
-  const choices: [string, string][] = SCORE_STEMS.flatMap(([kind, label]) =>
-    stems.filter((s) => kindOf(s) === kind).map((s): [string, string] => [s, groupOf(s) ? shortName(s) + (kind === "guitar" ? " (chords)" : "") : label]),
-  );
-  const stem = choices.some(([s]) => s === wanted) ? wanted : (choices[0]?.[0] ?? wanted);
+  const choices = stems.filter(hasScore);
+  const stem = choices.includes(wanted) ? wanted : (choices[0] ?? wanted);
   const [simplify, setSimplify] = useState(saved.simplify ?? 1);
   const [scale, setScale] = useState(saved.scale ?? 0.9);
   const [tab, setTab] = useState(saved.tab ?? false); // bass: tab under the notation
@@ -117,8 +118,12 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
   // notes found since: fetch the score again
   const notesDone = jobs.filter((j) => j.slug === slug && (j.kind === "notes" || j.kind === "analyse") && j.state === "done").length;
 
+  const fetched = useRef("");
   useEffect(() => {
-    if (!open) return;
+    // Coming back to the tab with nothing changed: the score is still there.
+    const want = [slug, stem, simplify, transpose, metre, notesDone].join("|");
+    if (!open || !choices.length || fetched.current === want) return;
+    fetched.current = want;
     setBusy(true);
     setError("");
     const q = new URLSearchParams({ simplify: String(simplify), transpose: String(transpose) });
@@ -128,12 +133,14 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
         if (!r.ok) throw new Error((await r.json()).detail ?? r.statusText);
         return r.json();
       })
-      .then((d: ScoreData) => setData(d))
+      .then((d: ScoreData) => fetched.current === want && setData(d))
       .catch((e) => {
+        if (fetched.current !== want) return;
         setData(null);
         setError(e instanceof Error ? e.message : String(e));
       })
-      .finally(() => setBusy(false));
+      .finally(() => fetched.current === want && setBusy(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, slug, stem, simplify, transpose, metre, notesDone]);
 
   // song time <-> alphaTab tick
@@ -155,9 +162,13 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
     [data],
   );
 
-  // draw with alphaTab (loaded the first time the panel opens)
+  // draw with alphaTab (loaded the first time the tab opens)
+  const drawn = useRef<unknown[]>([]);
   useEffect(() => {
     if (!open || !data || !host.current) return;
+    const want = [data, scale, bars, tab];
+    if (apiRef.current && want.every((x, i) => x === drawn.current[i])) return;
+    drawn.current = want;
     let cancelled = false;
     setRendering(true);
     (async () => {
@@ -219,13 +230,6 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
     },
     [],
   );
-  useEffect(() => {
-    if (!open && apiRef.current) {
-      apiRef.current.destroy();
-      apiRef.current = null;
-    }
-  }, [open]);
-
   function collectBoxes() {
     const lookup = apiRef.current?.boundsLookup;
     const out: BeatBox[] = [];
@@ -248,7 +252,7 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
   useEffect(() => {
     const el = cursor.current;
     const list = boxes.current;
-    if (!el || !data || !list.length || rendering) return;
+    if (!open || !el || !data || !list.length || rendering) return;
     const tick = tickAt(position + offset);
     let lo = 0;
     let hi = list.length - 1;
@@ -275,105 +279,103 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
       const top = a.y - 30;
       if (top < sc.scrollTop || a.y + a.h > sc.scrollTop + sc.clientHeight) sc.scrollTo({ top, behavior: "smooth" });
     }
-  }, [position, offset, data, rendering, tickAt]);
+  }, [open, position, offset, data, rendering, tickAt]);
 
   const q = new URLSearchParams({ simplify: String(simplify), transpose: String(transpose) });
   if (metre) q.set("metre", metre);
 
+  const engine = data ? (ENGINE_NAMES[data.engine] ?? data.engine.replace("muscriptor-", "MuScriptor ")) : "";
   return (
-    <section className="score-panel">
-      <div className="score-head">
-        <h2>
-          <button className="panel-toggle" onClick={toggleOpen} title={open ? "Fold up the score" : "Show the score"}>
-            {open ? "▾" : "▸"} Score
+    <>
+      <div className="tools">
+        <div className="set">
+        {choices.map((s) => (
+          <button
+            key={s}
+            className={`chip ${stem === s ? "picked" : ""}`}
+            style={{ "--c": stemColour(s) } as CSSProperties}
+            aria-pressed={stem === s}
+            onClick={() => setStem(s)}
+          >
+            <span className="name">{shortName(s)}</span>
           </button>
-        </h2>
-        {open && (
-          <div className="score-tools">
-            {choices.map(([s, label]) => (
-              <button key={s} className={`small ${stem === s ? "primary" : ""}`} onClick={() => setStem(s)}>
+        ))}
+        {stem === "bass" && (
+          <label className="check-line" title="B E A D G tab under the notes, with frets chosen to keep the hand moving little">
+            <input type="checkbox" checked={tab} onChange={(e) => setTab(e.target.checked)} /> Tab, 5 strings
+          </label>
+        )}
+        </div>
+        <div className="set right">
+        <label title="How exactly the rhythm is written: Simple and Very simple round it off and drop very short notes">
+          Rhythm
+          <select value={simplify} onChange={(e) => setSimplify(Number(e.target.value))}>
+            {SIMPLIFY.map((label, i) => (
+              <option key={label} value={i}>
                 {label}
-              </button>
+              </option>
             ))}
-            {stem === "bass" && data?.has_tab && (
-              <label className="check-line small-text" title="5-string tab (B E A D G) under the notation, with frets chosen to keep the hand moving little">
-                <input type="checkbox" checked={tab} onChange={(e) => setTab(e.target.checked)} /> Tab
-              </label>
-            )}
-            <label className="small-text">
-              Rhythm{" "}
-              <select value={simplify} onChange={(e) => setSimplify(Number(e.target.value))} title="How exactly the rhythm is written: Simple and Very simple round it off and drop very short notes">
-                {SIMPLIFY.map((label, i) => (
-                  <option key={label} value={i}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="small-text">
-              Bars per line{" "}
-              <select value={bars} onChange={(e) => setBars(Number(e.target.value))}>
-                {BARS.map((n) => (
-                  <option key={n} value={n}>
-                    {n < 0 ? "Auto" : n}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <span className="pr-vzoom">
-              <button className="zb" title="Smaller" onClick={() => setScale((s) => Math.max(0.5, Math.round((s - 0.1) * 10) / 10))}>
-                −
-              </button>
-              <button className="zb" title="Bigger" onClick={() => setScale((s) => Math.min(1.6, Math.round((s + 0.1) * 10) / 10))}>
-                +
-              </button>
-            </span>
-            <div className="spacer" />
-            {data && (
-              <span className="muted small-text">
-                {data.key ?? ""} · {data.metre} · notes from {ENGINE_NAMES[data.engine] ?? data.engine.replace("muscriptor-", "MuScriptor ")}
-              </span>
-            )}
-            {data && (
-              <a
-                className="button small"
-                href={`/api/songs/${encodeURIComponent(slug)}/score/${encodeURIComponent(stem)}.musicxml?${q}`}
-                title="The score as a MusicXML file: open it in MuseScore (free) to fix details or print"
-              >
-                MusicXML
-              </a>
-            )}
-            {data && (
-              <button className="small" onClick={() => apiRef.current?.print()} title="Print, or save as PDF from the print window">
-                Print / PDF
-              </button>
-            )}
+          </select>
+        </label>
+        <label>
+          Bars per line
+          <select value={bars} onChange={(e) => setBars(Number(e.target.value))}>
+            {BARS.map((n) => (
+              <option key={n} value={n}>
+                {n < 0 ? "Auto" : n}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="size" role="group" aria-label="Size of the notes">
+          Size
+          <button className="sq" aria-label="Smaller" onClick={() => setScale((s) => Math.max(0.5, Math.round((s - 0.1) * 10) / 10))}>
+            −
+          </button>
+          <button className="sq" aria-label="Bigger" onClick={() => setScale((s) => Math.min(1.6, Math.round((s + 0.1) * 10) / 10))}>
+            +
+          </button>
+        </span>
+        {data ? (
+          <a
+            className="button"
+            href={`/api/songs/${encodeURIComponent(slug)}/score/${encodeURIComponent(stem)}.musicxml?${q}`}
+            title="Open it in MuseScore (free) to fix details"
+          >
+            MusicXML
+          </a>
+        ) : (
+          <button disabled>MusicXML</button>
+        )}
+        <button disabled={!data} onClick={() => apiRef.current?.print()} title="To save a PDF, choose it in the print window">
+          Print or PDF
+        </button>
+        </div>
+      </div>
+      {(busy || rendering) && <div className="score-wait">Writing the score…</div>}
+      <div
+        className="score-scroll"
+        ref={scroller}
+        onWheel={() => (userScrolled.current = Date.now())}
+        onTouchMove={() => (userScrolled.current = Date.now())}
+      >
+        {error && (
+          <div className="centre">
+            <p className="error-text">{error}</p>
           </div>
         )}
-      </div>
-      {open && (
-        <>
-          {(busy || rendering) && <div className="muted small-text score-note">Writing the score…</div>}
-          {error && <div className="error-text score-note">{error}</div>}
-          <div
-            className="score-scroll"
-            ref={scroller}
-            onWheel={() => (userScrolled.current = Date.now())}
-            onTouchMove={() => (userScrolled.current = Date.now())}
-          >
-            <div className="score-paper">
-              <div ref={host} className="score-host" />
-              <div ref={cursor} className="score-cursor" />
-            </div>
-          </div>
+        <div className="score-paper" style={error ? { visibility: "hidden", position: "absolute" } : undefined}>
+          <div ref={host} className="score-host" />
+          <div ref={cursor} className="score-cursor" />
+        </div>
+        {data && !error && (
           <p className="muted small-text score-note">
-            Notes written on the song's beat grid; check them by ear. Bass is written an octave up (as bass parts are); a low
-            voice is written an octave up on the treble clef; piano on two staves (from middle C up on the top one); guitar as
-            rhythm slashes under the chord names. Chords from the chord finder; lyrics from the cifra. Click a note to jump
-            there.
+            {data.key ?? ""}, {data.metre}. Notes from {engine}, written on the song's beat grid: check them by ear. Bass is written an octave
+            up, as bass parts are, and so is a low voice; piano is on two staves, split at middle C; guitar is rhythm slashes under the chord
+            names. Click a note to go there.
           </p>
-        </>
-      )}
-    </section>
+        )}
+      </div>
+    </>
   );
 }

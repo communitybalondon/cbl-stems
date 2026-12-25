@@ -1,3 +1,4 @@
+import Header from "./Header";
 import { useState, type CSSProperties } from "react";
 import { api, stemColour, type EngineInfo, type Job } from "./api";
 import { quitApp } from "./lifecycle";
@@ -84,7 +85,9 @@ export default function Welcome({ info, jobs, onInfoChanged }: { info: EngineInf
   }
 
   return (
-    <div className="page welcome">
+    <>
+      <Header info={info} title="CBL Stems" library={false} models={false} />
+      <div className="page-body welcome">
       <h1>Welcome to CBL Stems</h1>
       <p className="muted">
         It splits songs into vocals, bass, drums, guitar, piano and other on this computer, so you can learn parts, loop and
@@ -160,6 +163,7 @@ export default function Welcome({ info, jobs, onInfoChanged }: { info: EngineInf
           {anyModel ? "Start" : "Start (download a model first)"}
         </button>
       </div>
-    </div>
+      </div>
+    </>
   );
 }

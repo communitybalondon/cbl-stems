@@ -3,7 +3,7 @@ import { api, formatDuration, type EngineInfo, type Job, type SearchHit, type So
 import { semitoneLabel, transposeKey } from "./music";
 import SeparateDialog, { JobProgress } from "./SeparateDialog";
 import { activeJob } from "./useJobs";
-import { quitApp } from "./lifecycle";
+import Header from "./Header";
 import { UpdateBanner, useUpdates, VersionButton } from "./Updates";
 
 const ACCEPT = ".wav,.flac,.mp3,.m4a,.aac,.aif,.aiff,.ogg,.opus,.wma,.mp4,.mov,.m4v,.mkv,.webm,.avi";
@@ -96,8 +96,15 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
   const autoDevice = info?.devices.find((d) => d.id === (info.device_setting && info.device_setting !== "auto" ? info.device_setting : info.auto_device));
 
   return (
-    <div
-      className="page library"
+    <>
+      <Header
+        info={info}
+        library={false}
+        title="CBL Stems"
+        end={info && <VersionButton version={info.version} status={updates.status} setStatus={updates.setStatus} />}
+      />
+      <div
+      className="page-body library"
       onDragOver={(e) => {
         e.preventDefault();
         setDragging(true);
@@ -111,22 +118,6 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
         void importFiles(Array.from(e.dataTransfer.files));
       }}
     >
-      <header className="topbar">
-        <h1>
-          CBL <span>Stems</span>
-        </h1>
-        <div className="spacer" />
-        {autoDevice && <span className="chip">{autoDevice.name}</span>}
-        <a className="button small" href="#/models" title="Download, add and choose separation models">
-          Models
-        </a>
-        {info?.packaged && (
-          <button className="small" onClick={() => quitApp()} title="Stop CBL Stems (closing its window does too)">
-            Quit
-          </button>
-        )}
-        {info && <VersionButton version={info.version} status={updates.status} setStatus={updates.setStatus} />}
-      </header>
       <UpdateBanner status={updates.status} setStatus={updates.setStatus} jobs={jobs} />
 
       <section className="dropzone" onClick={() => fileInput.current?.click()}>
@@ -280,7 +271,7 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
                       </button>
                     )}
                     <button className="small" disabled={!!job} onClick={() => setSeparating([{ slug: s.slug, title: s.title }])}>
-                      {run ? "Separate again…" : "Separate…"}
+                      {run ? "Separate again" : "Separate"}
                     </button>
                     <button className="small ghost" disabled={!!job} onClick={() => remove(s)} title="Move to data/trash">
                       Remove
@@ -293,12 +284,18 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
         </table>
       )}
 
-      {info && <p className="footer muted small-text">Library folder: {info.library}</p>}
+      {info && (
+        <p className="footer muted small-text">
+          Library folder: {info.library}
+          {autoDevice && `. Separating on ${autoDevice.name}.`}
+        </p>
+      )}
 
       {dragging && <div className="drop-overlay">Drop to import</div>}
       {separating && (
         <SeparateDialog songs={separating} info={info} jobs={jobs} onClose={() => { setSeparating(null); refresh(); }} />
       )}
-    </div>
+      </div>
+    </>
   );
 }

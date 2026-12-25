@@ -1,3 +1,4 @@
+import { currentTheme } from "./theme";
 // Talking to the local engine (src/cbl_stems/server.py).
 
 export type ModelInfo = {
@@ -370,25 +371,27 @@ export function formatDuration(seconds: number | null | undefined): string {
   return `${m} min ${String(s).padStart(2, "0")} s`;
 }
 
-export const STEM_COLOURS: Record<string, string> = {
-  vocals: "#f472b6",
-  guitar: "#34d399",
-  piano: "#a78bfa",
-  bass: "#60a5fa",
-  drums: "#fb923c",
-  other: "#94a3b8",
-  "electric-guitar": "#4ade80",
-  "acoustic-guitar": "#a3e635",
-  keys: "#a78bfa",
-  "keys-piano": "#c4b5fd",
-  "keys-electric-piano": "#f0abfc",
-  "keys-organ": "#818cf8",
-  "keys-synth": "#e879f9",
-  "keys-rest": "#94a3b8",
+// A stem's colour in the light and in the dark theme.
+const STEM_COLOURS: Record<string, [string, string]> = {
+  vocals: ["#efb340", "#f3d13f"],
+  guitar: ["#7cae48", "#58d183"],
+  piano: ["#e27f9f", "#e98ad6"],
+  bass: ["#6aa9dc", "#5aabff"],
+  drums: ["#e58468", "#ff8160"],
+  other: ["#a98fd6", "#a99bff"],
+  "electric-guitar": ["#94c063", "#7fe0a2"],
+  "acoustic-guitar": ["#bccb55", "#3cc9c6"],
+  keys: ["#c987bd", "#c993ea"],
+  "keys-piano": ["#eb9bb5", "#f2aee4"],
+  "keys-electric-piano": ["#d4a0b4", "#c98fd0"],
+  "keys-organ": ["#bba6e0", "#bdb2ff"],
+  "keys-synth": ["#9fa3dc", "#8f9dff"],
+  "keys-rest": ["#c3b3d9", "#cfc4f5"],
 };
 
 export function stemColour(stem: string): string {
-  return STEM_COLOURS[stem] ?? "#facc15";
+  const [light, dark] = STEM_COLOURS[stem] ?? ["#9aa7ad", "#b7c4ca"];
+  return currentTheme() === "light" ? light : dark;
 }
 
 export function defaultStemSettings(): StemSettings {

@@ -4,6 +4,14 @@ What each version brings, in a few lines: the app shows the section for the vers
 next to its Update button. packaging/build.py copies the section into dist/ and refuses to
 build without one. Newest first.
 
+## 0.12.0
+
+- New look, in light and dark: the sun or moon at the top switches, and the app remembers. It starts with your computer's setting.
+- A song is now one fixed screen. Stems, Piano roll, Scores and Chords are tabs, play stays at the bottom, and nothing moves while a song loads.
+- Each track has buttons that open its notes or its score. Zoom across and up and down with the buttons or sliders; the grid can show bars, beats or nothing.
+- The Practice panel has speed, key, loop and click. The speed buttons stop at 90, 75, 50 and 25%, and speed or key changes colour when it isn't the song's own.
+- Chords fill the screen in columns that follow the song, with the text as big as you like.
+
 ## 0.11.1
 
 - Three more note engines to compare, in each stem's menu in the piano roll: MuScriptor (large) for any stem,

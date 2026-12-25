@@ -1,10 +1,10 @@
 import { useCallback, useState } from "react";
 
-// Song page sections that fold up (Stems, Piano roll, Score, Cifra): open or closed, remembered
-// in this browser so each song opens the way you left it.
-const KEY = "cbl-stems.panels";
+// How the song page was left (the tab, the practice panel, the grid, track heights), remembered
+// in this browser so each song opens the same way.
+const KEY = "cbl-stems.view";
 
-function load(): Record<string, boolean> {
+function load(): Record<string, unknown> {
   try {
     return JSON.parse(localStorage.getItem(KEY) ?? "{}");
   } catch {
@@ -12,11 +12,11 @@ function load(): Record<string, boolean> {
   }
 }
 
-export function usePanel(name: string, initial = true): [boolean, () => void, (open: boolean) => void] {
-  const [open, setOpen] = useState<boolean>(() => load()[name] ?? initial);
+export function useSaved<T>(name: string, initial: T): [T, (next: T) => void] {
+  const [value, setValue] = useState<T>(() => (load()[name] as T | undefined) ?? initial);
   const set = useCallback(
-    (next: boolean) => {
-      setOpen(next);
+    (next: T) => {
+      setValue(next);
       try {
         localStorage.setItem(KEY, JSON.stringify({ ...load(), [name]: next }));
       } catch {
@@ -25,13 +25,5 @@ export function usePanel(name: string, initial = true): [boolean, () => void, (o
     },
     [name],
   );
-  const toggle = useCallback(() => setOpen((o) => {
-    try {
-      localStorage.setItem(KEY, JSON.stringify({ ...load(), [name]: !o }));
-    } catch {
-      /* not remembered */
-    }
-    return !o;
-  }), [name]);
-  return [open, toggle, set];
+  return [value, set];
 }

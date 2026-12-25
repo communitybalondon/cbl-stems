@@ -13,7 +13,7 @@ import {
 } from "./api";
 import { JobProgress } from "./SeparateDialog";
 import { SongsFolder } from "./Welcome";
-import { quitApp } from "./lifecycle";
+import Header from "./Header";
 
 type Props = { info: EngineInfo | null; jobs: Job[]; onInfoChanged: () => void };
 
@@ -81,22 +81,14 @@ export default function Models({ info, jobs, onInfoChanged }: Props) {
   const autoName = info?.devices.find((d) => d.id === info.auto_device)?.name ?? "";
 
   return (
-    <div className="page models">
-      <header className="topbar">
-        <a className="button back" href="#/" title="Back to the library">
-          ‹ Library
-        </a>
-        <h1>Models</h1>
-        <div className="spacer" />
-        <button className="primary" onClick={() => setAdding(true)}>
-          Add a model…
-        </button>
-        {info?.packaged && (
-          <button onClick={() => quitApp()} title="Stop CBL Stems (closing its window does too)">
-            Quit
-          </button>
-        )}
-      </header>
+    <>
+      <Header
+        info={info}
+        title="Models"
+        models={false}
+        actions={<button onClick={() => setAdding(true)}>Add a model</button>}
+      />
+      <div className="page-body models">
 
       {error && <div className="banner error">{error}</div>}
 
@@ -212,12 +204,13 @@ export default function Models({ info, jobs, onInfoChanged }: Props) {
 
       <p className="hint">
         New models come out often (most as a <code>.ckpt</code> + <code>.yaml</code> pair on Hugging Face). Add one with{" "}
-        <em>Add a model…</em>: from files you downloaded, or by pasting the two links. Any model type the separation code
+        <em>Add a model</em>: from files you downloaded, or by pasting the two links. Any model type the separation code
         supports works; it's test-loaded before it's saved.
       </p>
 
       {adding && list && <AddModelDialog architectures={list.architectures} jobs={jobs} onClose={() => setAdding(false)} />}
-    </div>
+      </div>
+    </>
   );
 }
 

@@ -51,6 +51,20 @@ export function mixerRows(run: Run, mixer: Mixer): Row[] {
   return rows;
 }
 
+const SHOWN_ORDER = ["vocals", "guitar", "keys", "piano", "other", "bass", "drums"];
+
+/** The mixer's lines in the order they're shown (runs list their stems in their model's order). */
+export function shownRows(run: Run, mixer: Mixer): Row[] {
+  const place = (r: Row) => {
+    const i = SHOWN_ORDER.indexOf(groupOf(r.track) ?? r.track);
+    return i < 0 ? SHOWN_ORDER.length : i;
+  };
+  return mixerRows(run, mixer)
+    .map((r, i) => ({ r, i, at: place(r) }))
+    .sort((a, b) => a.at - b.at || a.i - b.i)
+    .map((x) => x.r);
+}
+
 /** The tracks that play: the stems, with a split group's parts in its place. */
 export const playingTracks = (run: Run, mixer: Mixer): string[] =>
   mixerRows(run, mixer)

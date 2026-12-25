@@ -26,6 +26,17 @@ The 0.6.0 Mac app opened with no warning (the zip came through his folder, not a
 - Owner: "fine for now, we can improve it later".
 - **Experiment (15 Dec 2026, not released; git branch `experiment/chords-notes`):** piano/bass notes as evidence, an added-9th allowance in major/minor shapes (worship keys play B add9 = B C# F#, which also spells F#sus4), stronger bass when its notes are known. On Falai v1 and v2 then mostly agreed; with no correct chords to compare against it couldn't be judged. Next time: get the right chords for ~1 minute of a song (the owner marks them; a bar table was given in the chat) and score v1, v2 and a trained model (BTC) against them. Falai 2:37-3:07 is a unison riff (bass, keys and guitar together): no chord there is right.
 
+### 0.12.0 (25 Dec 2026): M11, the new interface
+Owner chose look B (Timeline) in light and dark from mockups (Design canvas "CBL Stems makeover options"); his list is in CLAUDE.md under M11.
+- **Layout:** `.song` is a fixed column: header, the open tab + Practice panel, transport. Only the inside of a tab scrolls. Jobs and errors are cards over the page (`Notices`), so nothing is pushed. A song's length comes from run.json, so bars and chords are drawn before the audio is in. Layout shift while loading, measured in Chrome: 0.004 (0.1 counts as good).
+- **Tabs** stay mounted once opened: `visibility: hidden` (so sizes are kept) and memoised, so a hidden tab costs nothing per frame. 60 frames a second on all four with 8 tracks playing.
+- **Ruler and chord row** sit inside the scrolling timeline (`position: sticky`), so they always line up with the tracks, scroll bar or not.
+- **Chords tab:** CSS columns as tall as the screen, read left to right; it turns to the column being sung; the mouse wheel turns them too.
+- **Changed on the way:** tracks are shown vocals, guitar, keys, bass, drums (runs keep their model's order); speed goes down to 25 %; stem colours differ per theme; the note engine is one "Notes from" menu for the stem shown; grid lines thin out to every 2nd, 4th... bar when zoomed out; keys 1 to 4 open the tabs; a menu gives the keyboard back after a choice, so Space plays.
+- **Kept, in new places:** time signature (transport), separation menu and A/B, Reset mixer (Stems toolbar), re-analyse, separation details and keyboard list (bottom of the Practice panel), "or" key and tempo drift (same place).
+- **Checked in Chrome** with a real song: play across tabs, loop drag, speed steps, key, splitting while open, A/B while playing, songs with no analysis or no stems, both themes, 1440 x 900 and 1100 x 680. **Not checked here:** the app's own window on the Mac and on Windows, and by ear at 25 % speed.
+- Owner on chords, 25 Dec: on Come and Let Us Adore Him, Jiang and BTC beat Original. Default stays Original.
+
 ### 0.11.1 (25 Dec 2026): M10, more note engines
 Owner: 0.11.0's guitar and keys splits both work well.
 - **MuScriptor large:** pinned revision and SHA-256 from Hugging Face's public file list. `_load_lean` (our addition to transcription_model.py) puts each weight straight onto the device in half precision (about 2.8 GB) instead of holding the model twice in full (about 11 GB). Small and medium load as before. hf_hub_download gives no progress, so `_watch_download` reads the size of its unfinished file.

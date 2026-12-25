@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -7,6 +8,7 @@ import {
   type CSSProperties,
   type Dispatch,
   type MutableRefObject,
+  type ReactNode,
   type SetStateAction,
 } from "react";
 import {
@@ -27,23 +29,37 @@ import {
   type StemSettings,
 } from "./api";
 import CifraPanel from "./CifraPanel";
-import ScorePanel from "./ScorePanel";
-import { usePanel } from "./panels";
+import ScorePanel, { hasScore } from "./ScorePanel";
+import { useSaved } from "./panels";
+import Header from "./Header";
+import { RollIcon, ScoreIcon } from "./Icons";
+import Practice, { MAX_SPEED, MIN_SPEED } from "./Practice";
+import TimeBar, { type Zoom } from "./TimeBar";
+import Transport, { Overview } from "./Transport";
 import ExportDialog from "./ExportDialog";
 import PianoRoll from "./PianoRoll";
 import { Player, computePeaks, computeSumPeaks, dbToGain, type Loop } from "./player";
 import { ChordStrip, Ruler } from "./Ruler";
 import SeparateDialog, { JobProgress } from "./SeparateDialog";
 import SplitDialog from "./SplitDialog";
-import { GROUPS, audibleTracks, fullName, groupOf, mixerRows, playingTracks, shortName, shownGroups, undoDb, type Group } from "./tracks";
+import { GROUPS, audibleTracks, fullName, groupOf, playingTracks, shortName, shownGroups, shownRows, undoDb, type Group } from "./tracks";
 import { activeJob, INACTIVE_EVENT } from "./useJobs";
-import { quitApp } from "./lifecycle";
-import Waveform, { type Grid, type View } from "./Waveform";
-import { semitoneLabel, transposeChord, transposeKey, usesFlats } from "./music";
+import Waveform, { useSize, type Grid, type GridLines, type View } from "./Waveform";
+import { transposeChord, transposeKey, usesFlats } from "./music";
 
-const CONTROLS_WIDTH = 300; // px: the mixer strip on the left of each lane
+const HEAD_WIDTH = 322; // px: the mixer strip on the left of each track
+const LANE_MIN = 60; // px: track heights (the vertical zoom)
+const LANE_MAX = 320;
 const MIN_VIEW_SECONDS = 3; // the most you can zoom in
 const ZOOM_STEP = 2;
+
+export type Tab = "stems" | "roll" | "scores" | "chords";
+const TABS: [Tab, string][] = [
+  ["stems", "Stems"],
+  ["roll", "Piano roll"],
+  ["scores", "Scores"],
+  ["chords", "Chords"],
+];
 
 type Props = { slug: string; info: EngineInfo | null; jobs: Job[] };
 
@@ -80,6 +96,7 @@ export default function SongView({ slug, info, jobs }: Props) {
   const [practice, setPractice] = useState<PracticeSettings>(defaultPractice());
   const [separateOpen, setSeparateOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [tab, setTab] = useSaved<Tab>("tab", "stems");
   const [prevRun, setPrevRun] = useState<string | null>(null); // for A/B
   const live = useRef<Handoff | null>(null); // kept up to date by the player
   const handoff = useRef<Handoff | null>(null); // read by the next player after a switch
@@ -121,10 +138,6 @@ export default function SongView({ slug, info, jobs }: Props) {
     }
   }, [jobs, slug]);
 
-  const job = activeJob(jobs, slug);
-  const run = song?.runs.find((r) => r.name === runName) ?? null;
-  const analysis = song?.analysis_full ?? null;
-
   // --- save mixer + practice settings (shortly after the last change) ----------------
   const loaded = useRef(false);
   useEffect(() => {
@@ -163,62 +176,51 @@ export default function SongView({ slug, info, jobs }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  if (error)
-    return (
-      <div className="page">
-        <BackLink />
-        <div className="banner error">{error}</div>
-      </div>
-    );
-  if (!song) return <div className="page muted">Loading…</div>;
+  // A menu keeps the keyboard after a choice; give it back, so Space plays.
+  useEffect(() => {
+    const onChange = (e: Event) => e.target instanceof HTMLSelectElement && !e.target.closest(".modal") && e.target.blur();
+    window.addEventListener("change", onChange);
+    return () => window.removeEventListener("change", onChange);
+  }, []);
+
+  const job = activeJob(jobs, slug);
+  const run = song?.runs.find((r) => r.name === runName) ?? null;
+  const analysis = song?.analysis_full ?? null;
 
   return (
-    <div className="page song">
-      <header className="topbar">
-        <BackLink />
-        <h1 className="song-title">{song.title}</h1>
-        <div className="spacer" />
-        {song.runs.length > 0 && (
-          <select value={runName ?? ""} onChange={(e) => chooseRun(e.target.value)} title="Which separation to play">
-            {song.runs.map((r) => (
-              <option key={r.name} value={r.name}>
-                {runLabel(r)}
-              </option>
+    <div className="song">
+      <Header
+        info={info}
+        title={song?.title ?? ""}
+        titleTip={song?.title}
+        tabs={
+          <nav className="tabs" aria-label="Views">
+            {TABS.map(([id, label]) => (
+              <button key={id} className={tab === id ? "here" : ""} aria-pressed={tab === id} disabled={!run} onClick={() => setTab(id)}>
+                {label}
+              </button>
             ))}
-          </select>
-        )}
-        {otherRun && (
-          <button
-            className="ab"
-            onClick={() => chooseRun(otherRun.name)}
-            title={`A/B: switch to ${runLabel(otherRun)} at the same spot (key X). Faders, mutes and solos carry over.`}
-          >
-            A/B
+          </nav>
+        }
+        actions={
+          <button disabled={!song || !!job} onClick={() => setSeparateOpen(true)}>
+            {song && !song.runs.length ? "Separate" : "Separate again"}
           </button>
-        )}
-        <button disabled={!!job} onClick={() => setSeparateOpen(true)}>
-          {song.runs.length ? "Separate again…" : "Separate…"}
-        </button>
-        {run && (
-          <button className="primary" onClick={() => setExportOpen(true)}>
-            Export…
+        }
+        more={
+          <button disabled={!run} onClick={() => setExportOpen(true)} title="Save the mix or the stems (E key)">
+            Export
           </button>
-        )}
-        {info?.packaged && (
-          <button onClick={() => quitApp()} title="Stop CBL Stems (closing its window does too)">
-            Quit
-          </button>
-        )}
-      </header>
+        }
+      />
 
-      {run && <div className="run-info muted small-text">{runInfo(run)}</div>}
-      {job && <JobProgress job={job} showTitle={false} />}
-
-      {run ? (
+      {run && song ? (
         <Mixdesk
           key={run.name}
           slug={slug}
           run={run}
+          tab={tab}
+          setTab={setTab}
           analysis={analysis}
           analysing={job?.kind === "analyse"}
           findingChords={job?.kind === "chords"}
@@ -232,22 +234,31 @@ export default function SongView({ slug, info, jobs }: Props) {
           jobs={jobs}
           live={live}
           handoff={handoff}
+          runs={song.runs}
+          chooseRun={chooseRun}
+          otherRun={otherRun}
         />
       ) : (
-        !job && (
-          <div className="empty">
-            <p>This song hasn't been separated yet.</p>
-            <button className="primary" onClick={() => setSeparateOpen(true)}>
-              Separate…
-            </button>
-          </div>
-        )
+        <div className="centre">
+          {error ? (
+            <p className="error-text">{error}</p>
+          ) : song && !job ? (
+            <>
+              <p>This song hasn't been separated yet.</p>
+              <button className="primary" onClick={() => setSeparateOpen(true)}>
+                Separate
+              </button>
+            </>
+          ) : null}
+        </div>
       )}
 
-      {separateOpen && (
+      <Notices jobs={jobs} slug={slug} since={openedAt.current} />
+
+      {separateOpen && song && (
         <SeparateDialog songs={[{ slug, title: song.title }]} info={info} jobs={jobs} onClose={() => setSeparateOpen(false)} />
       )}
-      {exportOpen && run && (
+      {exportOpen && run && song && (
         <ExportDialog
           slug={slug}
           run={run}
@@ -263,13 +274,67 @@ export default function SongView({ slug, info, jobs }: Props) {
   );
 }
 
-function BackLink() {
+/** What the engine is doing with this song, and what went wrong: over the page, so nothing moves. */
+function Notices({ jobs, slug, since }: { jobs: Job[]; slug: string; since: number }) {
+  const [closed, setClosed] = useState<number[]>([]);
+  const mine = jobs.filter((j) => j.slug === slug);
+  const running = mine.filter((j) => j.state === "running" || j.state === "queued");
+  // The last job of each kind, if it failed while this song was open.
+  const failed = mine.filter(
+    (j) =>
+      j.state === "failed" &&
+      (j.finished_at ?? 0) * 1000 > since &&
+      !closed.includes(j.id) &&
+      !mine.some((k) => k.kind === j.kind && k.id > j.id),
+  );
+  if (!running.length && !failed.length) return null;
   return (
-    <a className="button back" href="#/" title="Back to the library">
-      ‹ Library
-    </a>
+    <div className="notices" role="status">
+      {failed.map((j) => (
+        <div key={j.id} className="notice bad">
+          <div className="error-text">
+            {FAILED[j.kind] ?? "That didn't work"}: {j.error}
+          </div>
+          <button className="small" onClick={() => setClosed((c) => [...c, j.id])}>
+            Close
+          </button>
+        </div>
+      ))}
+      {running.map((j) => (
+        <div key={j.id} className="notice">
+          <JobProgress job={j} showTitle={false} />
+        </div>
+      ))}
+    </div>
   );
 }
+
+const FAILED: Partial<Record<Job["kind"], string>> = {
+  separate: "Separating the song didn't work",
+  split: "Splitting the stem didn't work",
+  analyse: "Finding the beats, key and chords didn't work",
+  chords: "Finding the chords didn't work",
+  notes: "Finding the notes didn't work",
+  lyrics: "Finding the lyrics didn't work",
+  pitch: "Preparing the high-quality key didn't work",
+};
+
+/** One tab's page. Tabs already opened stay in place, hidden and asleep, so coming back is instant. */
+const TabView = memo(
+  function TabView({ open, label, children }: { open: boolean; label: string; children: ReactNode }) {
+    const [used, setUsed] = useState(open);
+    useEffect(() => {
+      if (open) setUsed(true);
+    }, [open]);
+    if (!open && !used) return null;
+    return (
+      <main className={`view ${open ? "" : "hidden"}`} aria-label={label} aria-hidden={!open}>
+        {children}
+      </main>
+    );
+  },
+  (before, after) => !before.open && !after.open,
+);
 
 function runInfo(r: Run): string {
   const parts = [r.model_name];
@@ -291,6 +356,8 @@ function runLabel(r: Run): string {
 type MixdeskProps = {
   slug: string;
   run: Run;
+  tab: Tab;
+  setTab: (t: Tab) => void;
   analysis: Analysis | null;
   analysing: boolean;
   findingChords: boolean;
@@ -304,18 +371,45 @@ type MixdeskProps = {
   jobs: Job[];
   live: MutableRefObject<Handoff | null>;
   handoff: MutableRefObject<Handoff | null>;
+  runs: Run[];
+  chooseRun: (name: string) => void;
+  otherRun: Run | null; // for A/B
 };
 
-function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, onAnalysisChanged, mixer, setMixer, practice, setPractice, onExport, jobs, live, handoff }: MixdeskProps) {
-  const [rollFocus, setRollFocus] = useState<{ stem: string; n: number } | null>(null); // a lane's 🎹 button
-  const [stemsOpen, toggleStems] = usePanel("stems");
+function Mixdesk({
+  slug,
+  run,
+  tab,
+  setTab,
+  analysis,
+  analysing,
+  findingChords,
+  canAnalyse,
+  onAnalysisChanged,
+  mixer,
+  setMixer,
+  practice,
+  setPractice,
+  onExport,
+  jobs,
+  live,
+  handoff,
+  runs,
+  chooseRun,
+  otherRun,
+}: MixdeskProps) {
+  // a track's piano-roll or score button: that tab, with that track
+  const [focus, setFocus] = useState<{ stem: string; n: number } | null>(null);
+  const [panelOpen, setPanelOpen] = useSaved("practice", true);
+  const [lines, setLines] = useSaved<GridLines>("grid", "bars");
+  const [laneH, setLaneH] = useSaved<number | null>("laneHeight", null); // null: the tracks share the height
   const playerRef = useRef<Player | null>(null);
   const [loadedStems, setLoadedStems] = useState<string[]>([]);
   const [loadError, setLoadError] = useState("");
   const [peaks, setPeaks] = useState<Record<string, Float32Array>>({});
-  const [duration, setDuration] = useState(0);
+  const [duration, setDuration] = useState(run.audio_seconds ?? 0); // known before the audio is loaded
   const [playing, setPlaying] = useState(false);
-  const [position, setPosition] = useState(0);
+  const [position, setPosition] = useState(() => Math.max(0, (handoff.current?.songTime ?? 0) - (run.start || 0)));
   const [memory, setMemory] = useState(0);
   // Pitch options for key changes (app-wide, saved in settings.json).
   const [keepTone, setKeepTone] = useState(true);
@@ -333,17 +427,25 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
       .catch(() => {});
   }, []);
   const [dragLoop, setDragLoop] = useState<Loop | null>(null);
-  const [view, setView] = useState<View>({ start: 0, end: 0 }); // the part of the song on screen
+  const [view, setView] = useState<View>(() => {
+    // the part of the song on screen: all of it, or the same part when switching separation (A/B)
+    const h = handoff.current?.view;
+    const len = run.audio_seconds ?? 0;
+    const at = run.start || 0;
+    if (h && len && h.start >= at && h.end <= at + len + 0.01) return { start: h.start - at, end: h.end - at };
+    return { start: 0, end: len };
+  });
   const [follow, setFollow] = useState(true); // keep the playhead on screen while playing
-  const lanesRef = useRef<HTMLDivElement>(null);
+  const lanesRef = useRef<HTMLDivElement>(null); // the tracks and the rows above them, as wide as what scrolls
+  const timelineRef = useRef<HTMLDivElement>(null);
+  const timelineBox = useSize(timelineRef);
   // What plays: the stems, with the parts of a stem that's split further in its place.
   const tracks = useMemo(() => playingTracks(run, mixer), [run, mixer.split]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rows = useMemo(() => mixerRows(run, mixer), [run, mixer.split]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => shownRows(run, mixer), [run, mixer.split]); // eslint-disable-line react-hooks/exhaustive-deps
   const allLoaded = tracks.every((t) => loadedStems.includes(t));
   const [splitOpen, setSplitOpen] = useState<Group | null>(null);
   const [sumPeaks, setSumPeaks] = useState<Record<string, Float32Array>>({}); // a split group's own waveform
   const splitJob = jobs.find((j) => j.slug === slug && j.kind === "split" && (j.state === "queued" || j.state === "running"));
-  const splitFailed = [...jobs].reverse().find((j) => j.slug === slug && j.kind === "split");
 
   // --- beat grid in this run's time (an excerpt starts later in the song) -------------
   // The time signature in use: chosen by hand, or the detected one.
@@ -420,7 +522,7 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
           remember(runKey, `${stem}@${version}`, buf, pk);
           setPeaks((p) => ({ ...p, [stem]: pk }));
           setLoadedStems((s) => [...s, stem]);
-          setDuration(player.duration);
+          setDuration((d) => (Math.abs(d - player.duration) < 0.05 ? d : player.duration));
           setMemory(player.memoryBytes());
         })
         .catch((e) => !abort.signal.aborted && setLoadError(String(e.message ?? e)));
@@ -578,7 +680,8 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
     const tick = () => {
       const p = playerRef.current;
       if (p) {
-        setPosition(p.heardPosition); // what you hear, not what's queued for the speakers
+        // (while another separation or a split loads, stay where you were)
+        if (!handoff.current) setPosition(p.heardPosition); // what you hear, not what's queued for the speakers
         if (p.isPlaying) latencySamples.current.push(p.outputLatencyMs());
         if (p.isPlaying && p.position >= p.duration - 0.005) {
           p.pause();
@@ -622,8 +725,11 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
   }, []);
 
   // --- zoom ----------------------------------------------------------------------------------
+  const viewFor = useRef(run.audio_seconds ?? 0);
   useEffect(() => {
-    if (duration) setView({ start: 0, end: duration });
+    if (!duration || viewFor.current === duration) return;
+    viewFor.current = duration;
+    setView({ start: 0, end: duration });
   }, [duration]);
   const span = Math.max(1e-6, view.end - view.start);
   const zoomed = duration > 0 && span < duration - 0.01;
@@ -646,7 +752,17 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
   );
   const zoomIn = useCallback(() => zoomTo(span / ZOOM_STEP), [zoomTo, span]);
   const zoomOut = useCallback(() => zoomTo(span * ZOOM_STEP), [zoomTo, span]);
-  const zoomFit = useCallback(() => duration && setView({ start: 0, end: duration }), [duration]);
+  const zoomFit = useCallback(() => {
+    if (duration) setView({ start: 0, end: duration });
+  }, [duration]);
+  // The slider: 0 = the whole song, 1 = the closest, each step the same amount of zoom.
+  const mostZoom = Math.max(1.001, duration / MIN_VIEW_SECONDS);
+  const across: Zoom = {
+    value: duration ? Math.max(0, Math.min(1, Math.log(duration / span) / Math.log(mostZoom))) : 0,
+    set: (x) => zoomTo(duration / Math.pow(mostZoom, x)),
+    less: zoomOut,
+    more: zoomIn,
+  };
   const panTo = useCallback(
     (start: number) => setView((v) => {
       const w = v.end - v.start;
@@ -689,11 +805,26 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       const r = el.getBoundingClientRect();
-      onTimeWheel(e, e.clientX - r.left - CONTROLS_WIDTH, r.width - CONTROLS_WIDTH);
+      if (e.altKey) {
+        e.preventDefault();
+        tallBy.current(Math.exp(-(Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * 0.004));
+      } else onTimeWheel(e, e.clientX - r.left - HEAD_WIDTH, r.width - HEAD_WIDTH);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
   }, [onTimeWheel]);
+
+  // Track height: shared out over the screen (null), or as tall as you like (then they scroll).
+  const sharedH = Math.max(LANE_MIN, (timelineBox.h - 57) / Math.max(1, rows.length)); // 57: the rows above them
+  const setTall = (h: number) => setLaneH(h <= sharedH + 0.5 ? null : Math.min(LANE_MAX, h));
+  const tallBy = useRef((_: number) => {});
+  tallBy.current = (f) => setTall((laneH ?? sharedH) * f);
+  const tall: Zoom = {
+    value: laneH === null ? 0 : Math.max(0, Math.min(1, (laneH - sharedH) / Math.max(1, LANE_MAX - sharedH))),
+    set: (x) => setTall(sharedH + x * (LANE_MAX - sharedH)),
+    less: () => tallBy.current(1 / 1.35),
+    more: () => tallBy.current(1.35),
+  };
 
   // While playing, turn the page when the playhead reaches the edge of the view.
   useEffect(() => {
@@ -702,7 +833,7 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
   }, [position, playing, follow, zoomed, view.start, view.end, span, panTo]);
 
   const setSpeed = useCallback(
-    (speed: number) => setPractice((p) => ({ ...p, speed: Math.round(Math.max(0.5, Math.min(1.2, speed)) * 100) / 100 })),
+    (speed: number) => setPractice((p) => ({ ...p, speed: Math.round(Math.max(MIN_SPEED, Math.min(MAX_SPEED, speed)) * 100) / 100 })),
     [setPractice],
   );
 
@@ -745,6 +876,7 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
       else if (e.key === "+" || e.key === "=") zoomIn();
       else if (e.key === "-" || e.key === "_") zoomOut();
       else if (e.key === "0") zoomFit();
+      else if (["1", "2", "3", "4"].includes(e.key)) setTab(TABS[Number(e.key) - 1][0]);
       else if (e.key === ",") setTranspose(practice.transpose - 1);
       else if (e.key === ".") setTranspose(practice.transpose + 1);
       else if (e.key === "[") setSpeed(practice.speed - 0.05);
@@ -752,7 +884,7 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePlay, seek, onExport, setPractice, setLoopPoint, setSpeed, setTranspose, zoomIn, zoomOut, zoomFit, practice.speed, practice.transpose, practice.loop, practice.loop_on]);
+  }, [togglePlay, seek, onExport, setTab, setPractice, setLoopPoint, setSpeed, setTranspose, zoomIn, zoomOut, zoomFit, practice.speed, practice.transpose, practice.loop, practice.loop_on]);
 
   // --- A/B: report where we are; after a switch, carry on from the same spot ---------------
   useEffect(() => {
@@ -782,632 +914,558 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
     setMixer((m) => ({ ...m, stems: { ...m.stems, [stem]: { ...defaultStemSettings(), ...m.stems[stem], ...change } } }));
 
   // --- display helpers ---------------------------------------------------------------------
-  const vfrac = (t: number) => (t - view.start) / span; // where a time is on screen (0..1)
-  const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+  const ready = allLoaded;
   const shownLoop = dragLoop ?? practice.loop;
+  const loopOn = practice.loop_on || !!dragLoop;
   const playheadVisible = duration > 0 && position >= view.start && position <= view.end;
-  const loopVisible = !!shownLoop && duration > 0 && shownLoop.end > view.start && shownLoop.start < view.end;
-  const lanesStyle = {
-    "--controls": `${CONTROLS_WIDTH}px`,
-    "--pos": clamp01(vfrac(position)),
-    "--ls": shownLoop ? clamp01(vfrac(shownLoop.start)) : 0,
-    "--le": shownLoop ? clamp01(vfrac(shownLoop.end)) : 0,
-  } as CSSProperties;
   const barBeat = grid ? whereInBar(grid.beats, grid.numbers, grid.downbeats, position) : null;
   const chordIdx = grid ? grid.chords.findIndex((c) => position >= c.start && position < c.end) : -1;
   const nowChord = chordIdx >= 0 ? grid!.chords[chordIdx] : null;
   const nextChord = grid ? grid.chords.slice(chordIdx + 1).find((c) => c.chord !== "N" && c.chord !== nowChord?.chord) : null;
-  const loopBars =
-    grid && practice.loop ? grid.downbeats.filter((d) => d >= practice.loop!.start - 0.01 && d < practice.loop!.end - 0.01).length : 0;
+  const keyName = analysis ? transposeKey(analysis.key.name, practice.transpose) : null;
+  const tempo = metre?.tempo ?? null;
 
-  // The chord finder, at the left of each chord row (the lanes' and the piano roll's).
-  const chordsControl = analysis ? (
-    <ChordsFrom
-      analysis={analysis}
-      slug={slug}
-      busy={findingChords}
-      canRun={canAnalyse && !analysing}
-      onChanged={onAnalysisChanged}
-      compact
-    />
-  ) : (
-    "Chords"
+  /** The bar a time is in (1 = the first downbeat). */
+  const barAt = (t: number) => (grid ? Math.max(1, grid.downbeats.filter((d) => d <= t + 0.05).length) : 0);
+  const showing = !duration
+    ? ""
+    : !grid
+      ? zoomed
+        ? `Showing ${formatTime(view.start)} to ${formatTime(view.end)}`
+        : "Showing the whole song"
+      : zoomed
+        ? `Showing bars ${barAt(view.start)} to ${barAt(view.end - 0.1)}`
+        : `Showing all ${grid.downbeats.length} bars`;
+  const onBarLine = (t: number) => !!grid && (t >= duration - 0.1 || grid.downbeats.some((d) => Math.abs(d - t) < 0.03));
+  const loopBars =
+    grid && practice.loop && onBarLine(practice.loop.start) && onBarLine(practice.loop.end)
+      ? barAt(practice.loop.start) === barAt(practice.loop.end - 0.1)
+        ? `bar ${barAt(practice.loop.start)}`
+        : `bars ${barAt(practice.loop.start)} to ${barAt(practice.loop.end - 0.1)}`
+      : null;
+
+  // The whole song's waveform, for the transport: every track added up, once they're all in.
+  const overview = useMemo(() => {
+    if (!allLoaded) return null;
+    const all = tracks.map((t) => peaks[t]).filter(Boolean);
+    if (!all.length) return null;
+    const n = 1200;
+    const out = new Float32Array(n);
+    for (const pk of all) {
+      const buckets = pk.length / 2;
+      for (let i = 0; i < n; i++) {
+        let top = 0;
+        for (let k = Math.floor((i / n) * buckets); k < Math.floor(((i + 1) / n) * buckets); k++) top = Math.max(top, pk[k * 2 + 1], -pk[k * 2]);
+        out[i] += top;
+      }
+    }
+    const most = out.reduce((a, b) => Math.max(a, b), 0.001);
+    return out.map((x) => x / most);
+  }, [allLoaded, peaks, tracks]);
+
+  function openWith(where: Tab, stem: string) {
+    setFocus((f) => ({ stem, n: (f?.n ?? 0) + 1 }));
+    setTab(where);
+  }
+
+  // The bar numbers and the chords, on top of the tracks and of the piano roll.
+  const timeRows = (selected?: { start: number; end: number } | null, onChord?: (t: number) => void) => (
+    <div className="time-rows">
+      <div className="time-row numbers">
+        <div className="side muted small-text">{grid ? "Bars" : "Time"}</div>
+        <Ruler
+          duration={duration}
+          view={view}
+          downbeats={grid ? grid.downbeats : null}
+          loop={shownLoop}
+          loopOn={loopOn}
+          snap={snap}
+          onSeek={seek}
+          onLoopDrag={setDragLoop}
+          onLoopSet={(loop) => setPractice((s) => ({ ...s, loop, loop_on: true }))}
+        />
+      </div>
+      <div className="time-row chords">
+        <div className="side">
+          <strong>Chords</strong>
+          {analysis && !onChord && (
+            <ChordsFrom analysis={analysis} slug={slug} busy={findingChords} canRun={canAnalyse && !analysing} onChanged={onAnalysisChanged} />
+          )}
+        </div>
+        {grid ? (
+          <ChordStrip
+            segments={grid.chords}
+            view={view}
+            position={position}
+            selected={selected}
+            onSeek={(t) => {
+              onChord?.(t);
+              seek(t);
+            }}
+          />
+        ) : (
+          <div className="wave">
+            <div className="chords-note">
+              {analysing ? (
+                "Finding the beats, key and chords…"
+              ) : (
+                <>
+                  Beats, key and chords aren't found yet.
+                  <button className="small" disabled={!canAnalyse} onClick={() => api.analyse([slug])}>
+                    Find them
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
   );
+  const needsAnalysis = (what: string) => (
+    <div className="centre">
+      <p>{analysing ? "Finding the beats, key and chords…" : `${what} need the song's beats, key and chords first.`}</p>
+      {!analysing && (
+        <button className="primary" disabled={!canAnalyse} onClick={() => api.analyse([slug])}>
+          Find them
+        </button>
+      )}
+    </div>
+  );
+
+  const metreLabel = practice.metre && analysis?.metres?.[practice.metre] ? practice.metre : (analysis?.metre ?? null);
+  const metres = analysis?.metres ? Object.keys(analysis.metres) : [];
+  const metreNote = metreLabel ? analysis?.metres?.[metreLabel]?.note : undefined;
+  const hqNote =
+    !hq || practice.transpose === 0 || !hqState
+      ? ""
+      : hqState === "ready"
+        ? "HQ ready"
+        : hqState === "failed" || (hqState === "preparing" && pitchJobFailed)
+          ? "HQ didn't work"
+          : "HQ on its way";
 
   return (
     <>
-      <InfoStrip
-        analysis={analysis}
-        tempo={metre?.tempo ?? null}
-        metreLabel={practice.metre && analysis?.metres?.[practice.metre] ? practice.metre : analysis?.metre ?? null}
-        onMetre={(m) => setPractice((p) => ({ ...p, metre: m === analysis?.metre ? null : m }))}
-        transpose={practice.transpose}
-        analysing={analysing}
-        findingChords={findingChords}
-        canAnalyse={canAnalyse}
-        onChordsChanged={onAnalysisChanged}
-        chordsElsewhere={!!grid && grid.chords.length > 0}
-        speed={practice.speed}
-        slug={slug}
-        nowChord={nowChord?.chord !== "N" ? nowChord?.chord : undefined}
-        nextChord={nextChord?.chord}
-      />
-
-      <div className="transport">
-        <button className="icon" title="Back to start, or the loop start (Home)" onClick={() => seek(practice.loop_on && practice.loop ? practice.loop.start : 0)} disabled={!allLoaded}>
-          <Icon name="start" />
-        </button>
-        <button className="icon play" title="Play / pause (Space)" onClick={togglePlay} disabled={!allLoaded}>
-          {playing ? <Icon name="pause" /> : <Icon name="play" />}
-        </button>
-        <div className="clock">
-          <div>
-            {formatTime(position, true)} <span className="muted">/ {formatTime(duration, true)}</span>
-          </div>
-          {barBeat && (
-            <div className="barbeat muted">
-              bar {barBeat.bar} · beat {barBeat.beat}
-            </div>
-          )}
-        </div>
-
-        <div className="tgroup">
-          <button
-            className={`toggle-btn ${practice.loop_on ? "on" : ""}`}
-            disabled={!practice.loop}
-            title="Loop on/off (L). Drag on the ruler to set it."
-            onClick={() => setPractice((s) => ({ ...s, loop_on: !s.loop_on }))}
-          >
-            Loop
-          </button>
-          <button className="small" title="Loop start at the playhead (A)" onClick={() => setLoopPoint("start")} disabled={!allLoaded}>
-            A
-          </button>
-          <button className="small" title="Loop end at the playhead (B)" onClick={() => setLoopPoint("end")} disabled={!allLoaded}>
-            B
-          </button>
-          <select
-            value={practice.snap}
-            title="What the loop snaps to (hold Shift while dragging for no snap)"
-            disabled={!grid}
-            onChange={(e) => setPractice((s) => ({ ...s, snap: e.target.value as PracticeSettings["snap"] }))}
-          >
-            <option value="bar">Snap: bar</option>
-            <option value="beat">Snap: beat</option>
-            <option value="off">Snap: off</option>
-          </select>
-          {practice.loop && (
-            <span className="muted small-text">
-              {formatTime(practice.loop.start, true)}–{formatTime(practice.loop.end, true)}
-              {loopBars ? ` · ${loopBars} bar${loopBars > 1 ? "s" : ""}` : ""}
-            </span>
-          )}
-        </div>
-
-        <div className="tgroup">
-          <span className="muted">Speed</span>
-          <input
-            type="range"
-            min={50}
-            max={120}
-            step={1}
-            value={Math.round(practice.speed * 100)}
-            onChange={(e) => setSpeed(Number(e.target.value) / 100)}
-            onDoubleClick={() => setSpeed(1)}
-            title="Playback speed, pitch unchanged ([ and ] keys: 5% steps; double-click: 100%)"
-            className="speed"
-          />
-          <button className={`small ${practice.speed === 1 ? "ghost" : ""}`} onClick={() => setSpeed(1)} title="Back to 100%">
-            {Math.round(practice.speed * 100)}%
-          </button>
-          {practice.speed !== 1 && (
-            <button className="small reset-btn" onClick={() => setSpeed(1)} title="Back to 100% (normal speed)">
-              ↺ Reset
-            </button>
-          )}
-        </div>
-
-        <div className="tgroup" title="Key change in semitones; the key and chords follow (, and . keys)">
-          <span className="muted">Key</span>
-          <button className="small" onClick={() => setTranspose(practice.transpose - 1)} disabled={practice.transpose <= -6}>
-            −
-          </button>
-          <button
-            className={`small ${practice.transpose === 0 ? "ghost" : "accent-btn"}`}
-            onClick={() => setTranspose(0)}
-            title="Back to the original key"
-          >
-            {semitoneLabel(practice.transpose)}
-          </button>
-          <button className="small" onClick={() => setTranspose(practice.transpose + 1)} disabled={practice.transpose >= 6}>
-            +
-          </button>
-          {practice.transpose !== 0 && (
-            <button
-              className="small reset-btn"
-              onClick={() => setTranspose(0)}
-              title={`Back to the original key${analysis ? ` (${analysis.key.name})` : ""}`}
+      <div className="work">
+        <div className="views">
+          <TabView open={tab === "stems"} label="Stems">
+            <TimeBar
+              lines={lines}
+              setLines={setLines}
+              hasBeats={!!grid}
+              showing={showing}
+              across={across}
+              tall={tall}
+              onFit={() => {
+                zoomFit();
+                setLaneH(null);
+              }}
             >
-              ↺ Original{analysis ? ` (${analysis.key.name})` : ""}
-            </button>
-          )}
-          <details className="pitch-opts">
-            <summary className="small" title="Key change options">⚙</summary>
-            <div className="pitch-menu">
-              <label title="On key changes, voices and instruments keep their natural colour instead of going darker (down) or thinner (up). Like Elastique's formant setting.">
-                <input type="checkbox" checked={keepTone} onChange={() => changePitchOption({ keep_tone: !keepTone })} />
-                <span>
-                  <strong>Keep tone</strong>
-                  <small>voices keep their natural colour</small>
-                </span>
-              </label>
-              {run.stems.includes("drums") && (
-                <label title="Key changes leave the drums at their own pitch, so cymbals and snare stay bright (speed changes still apply).">
-                  <input
-                    type="checkbox"
-                    checked={drumsKeepPitch}
-                    onChange={() => changePitchOption({ drums_keep_pitch: !drumsKeepPitch })}
-                  />
-                  <span>
-                    <strong>Drums keep pitch</strong>
-                    <small>key changes skip the drums</small>
-                  </span>
+              {runs.length > 1 && (
+                <label title="Which separation plays">
+                  <select value={run.name} onChange={(e) => chooseRun(e.target.value)}>
+                    {runs.map((r) => (
+                      <option key={r.name} value={r.name}>
+                        {runLabel(r)}
+                      </option>
+                    ))}
+                  </select>
                 </label>
               )}
-              <label title="Key changes are also worked out with Rubber Band's best engine (like Elastique in Reaper). It takes a little while per key (kept for next time); you hear the live version until it's ready, then it switches at the same spot. Exports use it too.">
-                <input type="checkbox" checked={hq} onChange={() => changePitchOption({ hq_pitch: !hq })} />
-                <span>
-                  <strong>High quality</strong>
-                  <small>prepares each key with Rubber Band (takes a moment)</small>
-                </span>
-              </label>
-            </div>
-          </details>
-          {hq && practice.transpose !== 0 && hqState && (
-            <span
-              className={`muted small-text ${hqState === "failed" || (hqState === "preparing" && pitchJobFailed) ? "error" : ""}`}
-              title="High-quality key change (Rubber Band)"
-            >
-              {hqState === "ready"
-                ? "HQ ✓"
-                : hqState === "failed" || (hqState === "preparing" && pitchJobFailed)
-                  ? "HQ failed (live version playing)"
-                  : "HQ preparing…"}
-            </span>
-          )}
-        </div>
-
-        <div className="tgroup">
-          <button
-            className={`toggle-btn ${practice.click_on ? "on" : ""}`}
-            disabled={!grid}
-            title="Click on the detected beats (C)"
-            onClick={() => setPractice((s) => ({ ...s, click_on: !s.click_on }))}
-          >
-            Click
-          </button>
-          <input
-            type="range"
-            min={-40}
-            max={6}
-            step={1}
-            value={practice.click_db}
-            disabled={!grid}
-            onChange={(e) => setPractice((s) => ({ ...s, click_db: Number(e.target.value) }))}
-            title="Click volume"
-            className="click-vol"
-          />
-        </div>
-
-        <div className="spacer" />
-        <label className="master">
-          <span>Master</span>
-          <input
-            type="range"
-            min={-60}
-            max={6}
-            step={0.5}
-            value={mixer.master_db}
-            onChange={(e) => setMixer((m) => ({ ...m, master_db: Number(e.target.value) }))}
-            onDoubleClick={() => setMixer((m) => ({ ...m, master_db: 0 }))}
-          />
-          <span className="db">{dbLabel(mixer.master_db)}</span>
-        </label>
-        <button className="small ghost" onClick={() => setMixer((m) => ({ master_db: 0, stems: {}, split: m.split }))} title="All faders to 0 dB, centre, no mute/solo">
-          Reset mixer
-        </button>
-      </div>
-
-      {loadError && <div className="banner error">{loadError}</div>}
-      {splitFailed?.state === "failed" && !splitJob && (
-        <div className="banner error">
-          Splitting the {splitFailed.stems?.[0]} didn't work: {splitFailed.error}
-        </div>
-      )}
-
-      <div className="panel-title">
-        <button className="panel-toggle" onClick={toggleStems} title={stemsOpen ? "Fold up the stems" : "Show the stems"}>
-          {stemsOpen ? "▾" : "▸"} Stems
-        </button>
-        {!stemsOpen && <span className="muted small-text">{tracks.length} stems · the transport above still plays them</span>}
-      </div>
-      <div className={`lanes ${stemsOpen ? "" : "collapsed"}`} style={lanesStyle} ref={lanesRef}>
-        <div className="lane ruler-row">
-          <div className="lane-controls muted small-text">
-            {allLoaded ? (
-              <div className="zoom">
-                <span>{grid ? "Bars" : "Time"}</span>
-                <div className="spacer" />
-                <button className="zb" title="Zoom out (−)" onClick={zoomOut} disabled={!zoomed}>
-                  −
+              {otherRun && (
+                <button
+                  onClick={() => chooseRun(otherRun.name)}
+                  title={`Switch to ${runLabel(otherRun)} at the same spot (X key). Levels, mutes and solos carry over.`}
+                >
+                  A/B
                 </button>
-                <button className="zb" title="Zoom in (+). Also: pinch, or Cmd+scroll" onClick={zoomIn} disabled={span <= MIN_VIEW_SECONDS + 0.01}>
-                  +
-                </button>
-                <button className="zb fit" title="Whole song (0)" onClick={zoomFit} disabled={!zoomed}>
-                  Fit
-                </button>
-                {zoomed && <span className="zoom-level">×{Math.round(duration / span)}</span>}
-              </div>
-            ) : (
-              `Loading stems ${loadedStems.length}/${tracks.length}…`
-            )}
-          </div>
-          <Ruler
-            duration={duration}
-            view={view}
-            downbeats={grid ? grid.downbeats : null}
-            snap={snap}
-            onSeek={seek}
-            onLoopDrag={setDragLoop}
-            onLoopSet={(loop) => setPractice((s) => ({ ...s, loop, loop_on: true }))}
-          />
-        </div>
-        {grid && grid.chords.length > 0 && (
-          <div className="lane chord-row">
-            <div className="lane-controls muted small-text">{chordsControl}</div>
-            <ChordStrip segments={grid.chords} view={view} position={position} onSeek={seek} />
-          </div>
-        )}
-        {rows.map(({ track: stem, type }) => {
-          const st = settings(stem);
-          const group = (Object.keys(GROUPS) as Group[]).find((g) => (type === "group" ? g === stem : GROUPS[g].of.includes(stem)));
-          const canSplit = type === "stem" && group && GROUPS[group].of.every((s) => run.stems.includes(s));
-          const folded = stem === "keys-rest" ? (run.splits.keys?.folded ?? []) : [];
-          const on = type === "group" ? tracks.some((t) => groupOf(t) === stem && heardTracks.has(t)) : heardTracks.has(stem);
-          return (
-            <div key={`${type}-${stem}`} className={`lane ${type} ${on ? "" : "off"}`} style={{ "--c": stemColour(stem) } as CSSProperties}>
-              <div className="lane-controls">
-                <div className="lane-name">
-                  <span
-                    className="lane-label"
-                    title={folded.length ? `Almost nothing was found for ${folded.map(fullName).join(" and ")}, so it's in here.` : undefined}
-                  >
-                    {shortName(stem)}
-                    {folded.length > 0 && <small> + {folded.map(shortName).join(", ").toLowerCase()}</small>}
-                  </span>
-                  {type !== "part" && group && splitJob?.stems?.[0] === group ? (
-                    (type === "group" || stem === GROUPS[group].of[0]) && (
-                      <span className="muted small-text" title={splitJob.message}>
-                        {splitJob.state === "queued" ? "Waiting…" : `Splitting ${Math.round(splitJob.progress * 100)}%`}
-                      </span>
-                    )
-                  ) : type === "group" && group ? (
-                    <>
-                      <button
-                        className="small split-btn"
-                        title={`Back to ${GROUPS[group].of.join(" and ")} (the parts are kept, so splitting again is instant)`}
-                        onClick={() => setMixer((m) => ({ ...m, split: (m.split ?? []).filter((x) => x !== group) }))}
-                      >
-                        Join
-                      </button>
-                      {group === "keys" && (
-                        <button className="small split-btn" title="Look for other instruments" onClick={() => setSplitOpen(group)}>
-                          Change
-                        </button>
-                      )}
-                    </>
-                  ) : canSplit ? (
-                    <button
-                      className="small split-btn"
-                      title={
-                        group === "guitar"
-                          ? "Split into electric and acoustic guitar"
-                          : "Split piano and other together: piano, organ, synth, electric piano, rest"
-                      }
-                      onClick={() =>
-                        run.splits[group] ? setMixer((m) => ({ ...m, split: [...new Set([...(m.split ?? []), group])] })) : setSplitOpen(group)
-                      }
-                    >
-                      Split
-                    </button>
-                  ) : null}
-                </div>
-                <div className="ms">
-                  {stem !== "drums" && type !== "group" && (
-                    <button
-                      className="toggle roll"
-                      title={`Show the ${fullName(stem)} notes in the piano roll (below)`}
-                      onClick={(e) => {
-                        setRollFocus((f) => ({ stem, n: (f?.n ?? 0) + 1 }));
-                        e.currentTarget.blur();
-                      }}
-                    >
-                      🎹
-                    </button>
-                  )}
-                  <button
-                    className={`toggle mute ${st.mute ? "on" : ""}`}
-                    title="Mute"
-                    onClick={(e) => {
-                      update(stem, { mute: !st.mute });
-                      e.currentTarget.blur();
-                    }}
-                  >
-                    M
-                  </button>
-                  <button
-                    className={`toggle solo ${st.solo ? "on" : ""}`}
-                    title="Solo (alt-click: solo only this one)"
-                    onClick={(e) => {
-                      if (e.altKey) {
-                        setMixer((m) => {
-                          const stems = { ...m.stems };
-                          for (const s of new Set([...rows.map((r) => r.track), ...run.stems])) stems[s] = { ...defaultStemSettings(), ...stems[s], solo: s === stem };
-                          return { ...m, stems };
-                        });
-                      } else update(stem, { solo: !st.solo });
-                      e.currentTarget.blur();
-                    }}
-                  >
-                    S
-                  </button>
-                </div>
-                <label className="fader" title="Volume (double-click: 0 dB)">
-                  <input
-                    type="range"
-                    min={-60}
-                    max={6}
-                    step={0.5}
-                    value={st.volume_db}
-                    onChange={(e) => update(stem, { volume_db: Number(e.target.value) })}
-                    onDoubleClick={() => update(stem, { volume_db: 0 })}
-                  />
-                  <span className="db">{dbLabel(st.volume_db)}</span>
-                </label>
-                <label className="pan" title="Pan (double-click: centre)">
-                  <input
-                    type="range"
-                    min={-1}
-                    max={1}
-                    step={0.02}
-                    value={st.pan}
-                    onChange={(e) => update(stem, { pan: Number(e.target.value) })}
-                    onDoubleClick={() => update(stem, { pan: 0 })}
-                  />
-                  <span className="db">{panLabel(st.pan)}</span>
-                </label>
-              </div>
-              <Waveform
-                peaks={type === "group" ? sumPeaks[stem] : peaks[stem]}
-                duration={duration}
-                view={view}
-                colour={stemColour(stem)}
-                dim={!on}
-                grid={lineGrid}
-                onSeek={seek}
-              />
-            </div>
-          );
-        })}
-        {loopVisible && <div className={`loop-region ${practice.loop_on || dragLoop ? "on" : ""}`} />}
-        {playheadVisible && <div className="playhead" />}
-      </div>
-
-      {zoomed && (
-        <div className="scroller">
-          <div style={{ width: CONTROLS_WIDTH }} className="muted small-text">
-            {formatTime(view.start)}–{formatTime(view.end)}
-            {!follow && playing && (
-              <button className="small ghost" onClick={() => setFollow(true)} title="Keep the playhead on screen">
+              )}
+              <button
+                className="ghost"
+                onClick={() => setMixer((m) => ({ master_db: 0, stems: {}, split: m.split }))}
+                title="Every level to 0 dB, pan to the centre, no mute or solo"
+              >
+                Reset mixer
+              </button>
+              <button className={`ghost ${playing && zoomed && !follow ? "" : "quiet"}`} onClick={() => setFollow(true)} title="Keep the playhead on screen">
                 Follow
               </button>
+            </TimeBar>
+            <div className="timeline" ref={timelineRef} style={{ "--controls": `${HEAD_WIDTH}px`, "--pos": duration ? (position - view.start) / span : 0 } as CSSProperties}>
+              <div className="timeline-inner" ref={lanesRef}>
+                {timeRows()}
+                <div className="lanes">
+                  {rows.map(({ track: stem, type }) => {
+                    const st = settings(stem);
+                    const group = (Object.keys(GROUPS) as Group[]).find((g) => (type === "group" ? g === stem : GROUPS[g].of.includes(stem)));
+                    const canSplit = type === "stem" && group && GROUPS[group].of.every((s) => run.stems.includes(s));
+                    const folded = stem === "keys-rest" ? (run.splits.keys?.folded ?? []) : [];
+                    const on = type === "group" ? tracks.some((t) => groupOf(t) === stem && heardTracks.has(t)) : heardTracks.has(stem);
+                    const name = fullName(stem);
+                    return (
+                      <div
+                        key={`${type}-${stem}`}
+                        className={`lane ${type} ${on ? "" : "off"}`}
+                        style={{ "--c": stemColour(stem), ...(laneH !== null ? { flex: "none", height: laneH } : {}) } as CSSProperties}
+                      >
+                        <div className="lane-head">
+                          <div className="lane-top">
+                            <span
+                              className="lane-name"
+                              title={folded.length ? `Almost nothing was found for ${folded.map(fullName).join(" and ")}, so it's in here.` : undefined}
+                            >
+                              {shortName(stem)}
+                              {folded.length > 0 && <small> + {folded.map(shortName).join(", ").toLowerCase()}</small>}
+                            </span>
+                            {type !== "part" && group && splitJob?.stems?.[0] === group ? (
+                              (type === "group" || stem === GROUPS[group].of[0]) && (
+                                <span className="muted small-text" title={splitJob.message}>
+                                  {splitJob.state === "queued" ? "Waiting…" : `Splitting ${Math.round(splitJob.progress * 100)}%`}
+                                </span>
+                              )
+                            ) : type === "group" && group ? (
+                              <>
+                                <button
+                                  className="split-btn"
+                                  title={`Back to ${GROUPS[group].of.join(" and ")} (the parts are kept, so splitting again is instant)`}
+                                  onClick={() => setMixer((m) => ({ ...m, split: (m.split ?? []).filter((x) => x !== group) }))}
+                                >
+                                  Join
+                                </button>
+                                {group === "keys" && (
+                                  <button className="split-btn" title="Look for other instruments" onClick={() => setSplitOpen(group)}>
+                                    Change
+                                  </button>
+                                )}
+                              </>
+                            ) : canSplit ? (
+                              <button
+                                className="split-btn"
+                                title={
+                                  group === "guitar"
+                                    ? "Split into electric and acoustic guitar"
+                                    : "Split piano and other together: piano, organ, synth, electric piano, rest"
+                                }
+                                onClick={() =>
+                                  run.splits[group] ? setMixer((m) => ({ ...m, split: [...new Set([...(m.split ?? []), group])] })) : setSplitOpen(group)
+                                }
+                              >
+                                Split
+                              </button>
+                            ) : null}
+                            <span className="spacer" />
+                            {stem !== "drums" && type !== "group" && (
+                              <button className="sq" title={`The ${name} notes in the piano roll`} aria-label={`Open ${name} in the piano roll`} onClick={() => openWith("roll", stem)}>
+                                <RollIcon />
+                              </button>
+                            )}
+                            {type !== "group" && hasScore(stem) && (
+                              <button className="sq" title={`The ${name} score`} aria-label={`Open the ${name} score`} onClick={() => openWith("scores", stem)}>
+                                <ScoreIcon />
+                              </button>
+                            )}
+                            <button
+                              className={`sq mute ${st.mute ? "on" : ""}`}
+                              title="Mute"
+                              aria-label={`Mute ${name}`}
+                              aria-pressed={st.mute}
+                              onClick={(e) => {
+                                update(stem, { mute: !st.mute });
+                                e.currentTarget.blur();
+                              }}
+                            >
+                              M
+                            </button>
+                            <button
+                              className={`sq solo ${st.solo ? "on" : ""}`}
+                              title="Solo (Option / Alt + click: solo only this one)"
+                              aria-label={`Solo ${name}`}
+                              aria-pressed={st.solo}
+                              onClick={(e) => {
+                                if (e.altKey) {
+                                  setMixer((m) => {
+                                    const stems = { ...m.stems };
+                                    for (const s of new Set([...rows.map((r) => r.track), ...run.stems])) stems[s] = { ...defaultStemSettings(), ...stems[s], solo: s === stem };
+                                    return { ...m, stems };
+                                  });
+                                } else update(stem, { solo: !st.solo });
+                                e.currentTarget.blur();
+                              }}
+                            >
+                              S
+                            </button>
+                          </div>
+                          <div className="lane-level">
+                            <input
+                              type="range"
+                              min={-60}
+                              max={6}
+                              step={0.5}
+                              value={st.volume_db}
+                              aria-label={`${name} level`}
+                              title="Level (double-click: 0 dB)"
+                              onChange={(e) => update(stem, { volume_db: Number(e.target.value) })}
+                              onDoubleClick={() => update(stem, { volume_db: 0 })}
+                            />
+                            <span className="db">{dbLabel(st.volume_db)} dB</span>
+                            <span className="pan">
+                              <input
+                                className="pan-slider"
+                                type="range"
+                                min={-1}
+                                max={1}
+                                step={0.02}
+                                value={st.pan}
+                                aria-label={`${name} pan`}
+                                title="Pan (double-click: centre)"
+                                onChange={(e) => update(stem, { pan: Number(e.target.value) })}
+                                onDoubleClick={() => update(stem, { pan: 0 })}
+                              />
+                            </span>
+                            <span className="pan-word">{panLabel(st.pan)}</span>
+                          </div>
+                        </div>
+                        <Waveform
+                          peaks={type === "group" ? sumPeaks[stem] : peaks[stem]}
+                          duration={duration}
+                          view={view}
+                          colour={stemColour(stem)}
+                          dim={!on}
+                          faint={type === "group"}
+                          grid={lineGrid}
+                          lines={lines}
+                          onSeek={seek}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+                {playheadVisible && <div className="playhead" />}
+              </div>
+            </div>
+          </TabView>
+
+          <TabView open={tab === "roll"} label="Piano roll">
+            <PianoRoll
+              open={tab === "roll"}
+              slug={slug}
+              jobs={jobs}
+              stems={rows.filter((r) => r.type !== "group").map((r) => r.track)}
+              view={view}
+              position={position}
+              grid={grid}
+              lineGrid={lineGrid}
+              lines={lines}
+              setLines={setLines}
+              chords={grid?.chords}
+              keyName={keyName}
+              transpose={practice.transpose}
+              showing={showing}
+              across={across}
+              zoomFit={zoomFit}
+              timeRows={timeRows}
+              onSeek={seek}
+              onTimeWheel={onTimeWheel}
+              onHearNotes={hearNotes}
+              focus={focus}
+            />
+          </TabView>
+
+          <TabView open={tab === "scores"} label="Scores">
+            {analysis ? (
+              <ScorePanel
+                open={tab === "scores"}
+                slug={slug}
+                jobs={jobs}
+                stems={rows.filter((r) => r.type !== "group").map((r) => r.track)}
+                position={position}
+                offset={run.start || 0}
+                transpose={practice.transpose}
+                metre={practice.metre}
+                onSeek={seek}
+                focus={focus}
+              />
+            ) : (
+              needsAnalysis("Scores")
             )}
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={Math.max(0, duration - span)}
-            step={0.01}
-            value={view.start}
-            onChange={(e) => {
-              setFollow(false);
-              panTo(Number(e.target.value));
-            }}
-            title="Move along the song"
-          />
+          </TabView>
+
+          <TabView open={tab === "chords"} label="Chords">
+            {analysis ? (
+              <CifraPanel
+                slug={slug}
+                jobs={jobs}
+                chords={analysis.chords}
+                position={position}
+                offset={run.start || 0}
+                transpose={practice.transpose}
+                capo={practice.capo}
+                setCapo={(n) => setPractice((p) => ({ ...p, capo: n }))}
+                onSeek={seek}
+              />
+            ) : (
+              needsAnalysis("Chord charts")
+            )}
+          </TabView>
+        </div>
+
+        {panelOpen && (
+          <Practice
+            practice={practice}
+            setPractice={setPractice}
+            setSpeed={setSpeed}
+            setTranspose={setTranspose}
+            setLoopPoint={setLoopPoint}
+            ready={ready}
+            hasBeats={!!grid}
+            keyName={analysis?.key.name ?? null}
+            keepTone={keepTone}
+            drumsKeepPitch={drumsKeepPitch}
+            hq={hq}
+            hqNote={hqNote}
+            hasDrums={run.stems.includes("drums")}
+            onPitchOption={changePitchOption}
+            loopBars={loopBars}
+          >
+            <section className="about" aria-label="About this song">
+              {analysis && !tempo?.steady && tempo && (
+                <p>
+                  The tempo moves between {Math.round(tempo.min_bpm)} and {Math.round(tempo.max_bpm)}.
+                </p>
+              )}
+              {analysis && analysis.key.confidence < 0.5 && (
+                <p>
+                  The key could also be {analysis.key.alternative}.
+                </p>
+              )}
+              {metreNote && <p>{metreNote.split(";")[0]}</p>}
+              <details>
+                <summary>About this separation</summary>
+                <p>{runInfo(run)}</p>
+                {memory > 0 && <p>Audio in memory: {Math.round(memory / 1e6)} MB</p>}
+                {latency > 0 && <p title="The display is delayed by this much so it matches what you hear">Output delay: {latency} ms</p>}
+              </details>
+              <details>
+                <summary>Keyboard</summary>
+                <dl>
+                  {KEYS.map(([k, what]) => (
+                    <FragmentRow key={k} k={k} what={what} />
+                  ))}
+                </dl>
+              </details>
+              {analysis && (
+                <button className="small" disabled={!canAnalyse || analysing} onClick={() => api.analyse([slug])} title="Run the beat, key and chord finding again">
+                  {analysing ? "Finding beats, key, chords…" : "Find beats, key, chords again"}
+                </button>
+              )}
+            </section>
+          </Practice>
+        )}
+      </div>
+
+      {loadError && (
+        <div className="notices">
+          <div className="notice bad">{loadError}</div>
         </div>
       )}
 
-      <PianoRoll
-        slug={slug}
-        jobs={jobs}
-        stems={tracks}
-        view={view}
-        duration={duration}
+      <Transport
+        ready={ready}
+        playing={playing}
+        onStart={() => seek(practice.loop_on && practice.loop ? practice.loop.start : 0)}
+        onPlay={togglePlay}
+        barBeat={barBeat ? `${barBeat.bar}.${barBeat.beat}` : grid ? "1.1" : null}
         position={position}
-        grid={grid}
-        chords={grid?.chords}
-        keyName={analysis ? transposeKey(analysis.key.name, practice.transpose) : null}
-        transpose={practice.transpose}
-        controlsWidth={CONTROLS_WIDTH}
-        onSeek={seek}
-        onTimeWheel={onTimeWheel}
-        onHearNotes={hearNotes}
-        chordsControl={chordsControl}
-        focus={rollFocus}
+        duration={duration}
+        chord={nowChord && nowChord.chord !== "N" ? nowChord.chord : undefined}
+        nextChord={nextChord?.chord}
+        overview={
+          <Overview
+            peaks={overview}
+            duration={duration}
+            view={view}
+            position={position}
+            loop={practice.loop_on ? practice.loop : null}
+            loading={allLoaded ? null : { done: loadedStems.length, of: tracks.length }}
+            onSeek={seek}
+            onPan={(start) => {
+              setFollow(false);
+              panTo(start);
+            }}
+          />
+        }
+        facts={
+          <>
+            {analysis && (
+              <span className={practice.transpose ? "changed" : ""}>
+                Key <strong>{shortKey(keyName!)}</strong>
+                {practice.transpose !== 0 && <strong> ({shortKey(analysis.key.name)})</strong>}
+              </span>
+            )}
+            {tempo && (
+              <span className={practice.speed !== 1 ? "changed" : ""}>
+                Tempo <strong>{Math.round(tempo.bpm * practice.speed)}</strong>
+                {practice.speed !== 1 && <strong> ({Math.round(tempo.bpm)})</strong>}
+              </span>
+            )}
+            {metres.length > 1 ? (
+              <select
+                value={metreLabel ?? ""}
+                aria-label="Time signature"
+                title={`Time signature${analysis?.metre ? ` (found: ${analysis.metre})` : ""}. Change it if it's wrong: the bars, click and loop snap follow.`}
+                onChange={(e) => setPractice((p) => ({ ...p, metre: e.target.value === analysis?.metre ? null : e.target.value }))}
+              >
+                {metres.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            ) : tempo ? (
+              <strong>{tempo.time_signature}</strong>
+            ) : null}
+          </>
+        }
+        masterDb={mixer.master_db}
+        setMasterDb={(db) => setMixer((m) => ({ ...m, master_db: db }))}
+        masterLabel={dbLabel(mixer.master_db)}
+        panelOpen={panelOpen}
+        togglePanel={() => setPanelOpen(!panelOpen)}
       />
 
-      {analysis && (
-        <ScorePanel
-          slug={slug}
-          jobs={jobs}
-          stems={tracks}
-          position={position}
-          offset={run.start || 0}
-          transpose={practice.transpose}
-          metre={practice.metre}
-          onSeek={seek}
-        />
-      )}
-
-      {analysis && (
-        <CifraPanel
-          slug={slug}
-          jobs={jobs}
-          chords={analysis?.chords}
-          position={position}
-          offset={run.start || 0}
-          transpose={practice.transpose}
-          capo={practice.capo}
-          setCapo={(n) => setPractice((p) => ({ ...p, capo: n }))}
-          onSeek={seek}
-        />
-      )}
-
       {splitOpen && <SplitDialog slug={slug} run={run} group={splitOpen} onClose={() => setSplitOpen(null)} />}
-
-      <footer className="song-footer muted small-text">
-        <RunDetails run={run} />
-        {memory > 0 && <span>Audio in browser memory: {Math.round(memory / 1e6)} MB</span>}
-        {latency > 0 && <span title="The display is delayed by this much so it matches what you hear">Output delay: {latency} ms</span>}
-        <span>Space play · Home start · ← → 5 s · drag ruler = loop · L loop · A/B loop points · [ ] speed · , . key · C click · + − 0 zoom · E export</span>
-      </footer>
     </>
   );
 }
 
-function InfoStrip({
-  analysis,
-  tempo,
-  metreLabel,
-  onMetre,
-  transpose,
-  analysing,
-  findingChords,
-  canAnalyse,
-  onChordsChanged,
-  chordsElsewhere,
-  speed,
-  slug,
-  nowChord,
-  nextChord,
-}: {
-  analysis: Analysis | null;
-  tempo: Analysis["tempo"];
-  metreLabel: string | null;
-  onMetre: (label: string) => void;
-  transpose: number;
-  analysing: boolean;
-  findingChords: boolean;
-  canAnalyse: boolean;
-  onChordsChanged: () => void;
-  chordsElsewhere: boolean; // the chord rows show the chord finder, so the strip doesn't
-  speed: number;
-  slug: string;
-  nowChord?: string;
-  nextChord?: string;
-}) {
-  if (!analysis) {
-    return (
-      <div className="info-strip">
-        {analysing ? (
-          <span className="muted">Analysing beats, key and chords…</span>
-        ) : (
-          <>
-            <span className="muted">Not analysed yet (BPM, key, chords).</span>
-            <button className="small" disabled={!canAnalyse} onClick={() => api.analyse([slug])}>
-              Analyse
-            </button>
-          </>
-        )}
-      </div>
-    );
-  }
-  const t = tempo;
-  const k = analysis.key;
-  const metres = analysis.metres ? Object.keys(analysis.metres) : [];
-  const note = metreLabel && analysis.metres?.[metreLabel]?.note;
+const KEYS: [string, string][] = [
+  ["Space", "play, pause"],
+  ["Home", "to the start, or the loop's"],
+  ["← →", "5 seconds back, on"],
+  ["A B L", "loop start, end, on or off"],
+  ["[ ]", "slower, faster"],
+  [", .", "key down, up"],
+  ["C", "click"],
+  ["+ − 0", "zoom in, out, fit"],
+  ["1 2 3 4", "the four tabs"],
+  ["X", "other separation (A/B)"],
+  ["E", "export"],
+];
+
+function FragmentRow({ k, what }: { k: string; what: string }) {
   return (
-    <div className="info-strip">
-      {t && (
-        <div className="info">
-          <span className="label">BPM</span>
-          <strong>{Math.round(t.bpm)}</strong>
-          {speed !== 1 && <span className="muted"> → {Math.round(t.bpm * speed)} at {Math.round(speed * 100)}%</span>}
-          {!t.steady && (
-            <span className="muted small-text" title="The tempo moves during the song">
-              {" "}
-              (drifts {Math.round(t.min_bpm)}–{Math.round(t.max_bpm)})
-            </span>
-          )}
-        </div>
-      )}
-      {t && (
-        <div className="info" title={note || undefined}>
-          <span className="label">Time</span>
-          {metres.length > 1 ? (
-            <select
-              className="metre"
-              value={metreLabel ?? t.time_signature}
-              onChange={(e) => onMetre(e.target.value)}
-              title="Detected time signature. Change it if it's wrong: the bars, click and loop snap follow."
-            >
-              {metres.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                  {m === analysis.metre ? " (detected)" : ""}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <strong>{t.time_signature}</strong>
-          )}
-          {note && <span className="muted small-text">{note.split(";")[0]}</span>}
-        </div>
-      )}
-      <div className="info" title={`Found from ${k.source}`}>
-        <span className="label">Key</span>
-        <strong className={transpose ? "accent" : ""}>{transposeKey(k.name, transpose)}</strong>
-        {transpose !== 0 && (
-          <span className="muted small-text">
-            ({semitoneLabel(transpose)} from {k.name})
-          </span>
-        )}
-        {transpose === 0 && k.confidence < 0.5 && <span className="muted small-text"> (or {k.alternative})</span>}
-      </div>
-      {nowChord && (
-        <div className="info chord-now">
-          <span className="label">Chord</span>
-          <strong>{nowChord}</strong>
-          {nextChord && <span className="muted"> → {nextChord}</span>}
-        </div>
-      )}
-      {!chordsElsewhere && (
-        <ChordsFrom
-          analysis={analysis}
-          slug={slug}
-          busy={findingChords}
-          canRun={canAnalyse && !analysing}
-          onChanged={onChordsChanged}
-        />
-      )}
-      <div className="spacer" />
-      <button className="small ghost" disabled={!canAnalyse || analysing} onClick={() => api.analyse([slug])} title="Run the analysis again">
-        {analysing ? "Analysing…" : "Re-analyse"}
-      </button>
-    </div>
+    <>
+      <dt>{k}</dt>
+      <dd>{what}</dd>
+    </>
   );
+}
+
+/** "Eb major" -> "Eb", "E minor" -> "Em". */
+function shortKey(key: string): string {
+  const [tonic, mode] = key.split(" ");
+  return mode === "minor" ? `${tonic}m` : tonic;
 }
 
 /** Which chord finder's chords to use; for songs analysed before the trained finders, a button to run them. */
@@ -1417,28 +1475,25 @@ function ChordsFrom({
   busy,
   canRun,
   onChanged,
-  compact = false,
 }: {
   analysis: Analysis;
   slug: string;
   busy: boolean;
   canRun: boolean;
   onChanged: () => void;
-  compact?: boolean; // on a chord row: smaller, shorter button text
 }) {
   const [error, setError] = useState("");
   const sets = analysis.chord_sets ?? {};
   const available = CHORD_ENGINES.filter(([id]) => sets[id]);
   // Finders this song hasn't had yet (analysed before they existed, or one failed): offer to run them.
   const missing = CHORD_ENGINES.filter(([id]) => id !== "v1" && !sets[id]);
-  if (busy) return <span className="muted small-text">{compact ? "Finding chords…" : "Finding chords with the trained models…"}</span>;
+  if (busy) return <span className="muted small-text">Finding…</span>;
   const current = analysis.chord_engine ?? "v1";
   return (
     <div
-      className={compact ? "chords-from compact" : "info chords-from"}
+      className="chords-from"
       title={analysis.chords?.method ? `Chords: ${analysis.chords.method}` : undefined}
     >
-      <span className="label">Chords</span>
       {available.length > 1 && (
         <select
           value={current}
@@ -1449,7 +1504,7 @@ function ChordsFrom({
               .then(onChanged)
               .catch((err) => setError(String(err.message ?? err)));
           }}
-          title="Which chord finder to use. Original: chord shapes on the separated stems. Original + notes: the same, helped by the piano and bass notes. Jiang: trained model, most chord types (sus, 7ths, 9ths, slash chords). BTC: trained model, no slash chords. The chord strip and the cifra follow (a cifra edited by hand keeps its chords until you press Rebuild)."
+          title="Which chord finder to use. Original: chord shapes on the separated stems. Original + notes: the same, helped by the piano and bass notes. Jiang: trained model, most chord types (sus, 7ths, 9ths, slash chords). BTC: trained model, no slash chords. The chord strip and the cifra follow (a cifra edited by hand keeps its chords until you press Reset chords)."
         >
           {available.map(([id, label]) => (
             <option key={id} value={id}>
@@ -1465,13 +1520,13 @@ function ChordsFrom({
           onClick={() => api.findChords(slug).catch((err) => setError(String(err.message ?? err)))}
           title={`Find the chords with ${missing.map(([, l]) => l).join(", ")}. Original + notes finds the piano and bass notes first if needed; the trained models download the first time (about 40 MB). Beats, key and stems stay as they are.`}
         >
-          {compact ? "+ finders" : missing.length > 1 ? "Try the other chord finders" : `Add ${missing[0][1]}`}
+          + finders
         </button>
       )}
       {error && (
-        <span className="error small-text" title={error}>
-          {compact ? "!" : error}
-        </span>
+        <strong className="error-text" title={error}>
+          !
+        </strong>
       )}
     </div>
   );
@@ -1487,14 +1542,6 @@ function whereInBar(beats: number[], numbers: number[], downbeats: number[], t: 
   return { bar: Math.max(bar, 0), beat: numbers[i] ?? 0 };
 }
 
-function RunDetails({ run }: { run: Run }) {
-  const parts = [];
-  if (run.device_name) parts.push(`Separated on ${run.device_name}`);
-  if (run.separate_seconds) parts.push(`in ${formatDuration(run.separate_seconds)}`);
-  if (run.residual_db != null) parts.push(`stems add back within ${run.residual_db} dB`);
-  return <span>{parts.join(" ")}</span>;
-}
-
 function dbLabel(db: number): string {
   if (db <= -60) return "−∞";
   return `${db > 0 ? "+" : db < 0 ? "−" : ""}${Math.abs(db).toFixed(1)}`;
@@ -1504,17 +1551,4 @@ function panLabel(pan: number): string {
   const v = Math.round(Math.abs(pan) * 100);
   if (v === 0) return "C";
   return `${pan < 0 ? "L" : "R"}${v}`;
-}
-
-function Icon({ name }: { name: "play" | "pause" | "start" }) {
-  const paths = {
-    play: "M7 4.5v15l12.5-7.5z",
-    pause: "M6.5 4.5h4v15h-4zM13.5 4.5h4v15h-4z",
-    start: "M5 4.5h2.5v15H5zM19.5 4.5v15L8.5 12z",
-  };
-  return (
-    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-      <path d={paths[name]} fill="currentColor" />
-    </svg>
-  );
 }
