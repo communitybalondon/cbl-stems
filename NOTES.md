@@ -26,6 +26,12 @@ The 0.6.0 Mac app opened with no warning (the zip came through his folder, not a
 - Owner: "fine for now, we can improve it later".
 - **Experiment (15 Dec 2026, not released; git branch `experiment/chords-notes`):** piano/bass notes as evidence, an added-9th allowance in major/minor shapes (worship keys play B add9 = B C# F#, which also spells F#sus4), stronger bass when its notes are known. On Falai v1 and v2 then mostly agreed; with no correct chords to compare against it couldn't be judged. Next time: get the right chords for ~1 minute of a song (the owner marks them; a bar table was given in the chat) and score v1, v2 and a trained model (BTC) against them. Falai 2:37-3:07 is a unison riff (bass, keys and guitar together): no chord there is right.
 
+### 0.12.1 (25 Dec 2026): the owner's first requests on the new interface
+- Dark theme: a deep shade of the stem's colour behind the waves (`DARK_BLOCK`, Waveform.tsx). Grid lines half as strong in both themes. Gold line (4 px) under the chord row, over the time area.
+- Piano roll: **Zoom window** (draw a box; Esc cancels; Fit goes back). Rows can now be up to 48 px high. If the playhead is outside the box, following it pauses until the next click.
+- Clicking **Bars** hides the numbers on both tabs and is remembered. The row stays as a thin strip, so a loop can still be dragged there and the label still brings the numbers back.
+- Models > Note engines: he put MuScriptor large in the models folder by hand, as the page seemed to say; the text now says to add it with the button. Tested here: a dummy file of the same size (5.5 GB) goes through the button and is refused by its checksum in 45 s.
+
 ### 0.12.0 (25 Dec 2026): M11, the new interface
 Owner chose look B (Timeline) in light and dark from mockups (Design canvas "CBL Stems makeover options"); his list is in CLAUDE.md under M11.
 - **Layout:** `.song` is a fixed column: header, the open tab + Practice panel, transport. Only the inside of a tab scrolls. Jobs and errors are cards over the page (`Notices`), so nothing is pushed. A song's length comes from run.json, so bars and chords are drawn before the audio is in. Layout shift while loading, measured in Chrome: 0.004 (0.1 counts as good).

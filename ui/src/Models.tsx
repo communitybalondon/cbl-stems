@@ -111,7 +111,7 @@ export default function Models({ info, jobs, onInfoChanged }: Props) {
           </select>
         </label>
         <p className="hint">
-          The default for new separations (you can still change it in the Separate dialog). Models are kept in{" "}
+          The default for new separations (you can still change it in the Separate dialog). Separation models are kept in{" "}
           <code>{list?.models_folder ?? "…"}</code>.
         </p>
         {info?.packaged && (
@@ -609,7 +609,7 @@ function NoteEngines() {
       )}
       {missing.length > 0 && (
         <details className="get-engine" open={needed}>
-          <summary className="small-text">{needed ? "How to get it" : "Other ways to get another size"}</summary>
+          <summary className="small-text">{needed ? "How to get it" : "Add another size, from a file or Hugging Face"}</summary>
           <div className="conditions">
             <div className="small-text">MuScriptor's conditions, in short:</div>
             <ul className="small-text">
@@ -627,10 +627,11 @@ function NoteEngines() {
             </label>
           </div>
           <div className="engine-way">
-            <h3>1. From the church's shared copy</h3>
+            <h3>1. From a file</h3>
             <p className="hint">
-              Download <code>muscriptor-medium.safetensors</code> from the church's shared Google Drive folder, then add it
-              here. It's checked before it's used.
+              Choose a MuScriptor file you've downloaded: small, medium or large, whatever it's called (the church's shared
+              Google Drive folder has <code>muscriptor-medium.safetensors</code>). It's checked and copied to the right place;
+              putting it in the models folder yourself doesn't work.
             </p>
             <input
               ref={fileInput}

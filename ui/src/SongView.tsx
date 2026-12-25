@@ -402,6 +402,8 @@ function Mixdesk({
   const [focus, setFocus] = useState<{ stem: string; n: number } | null>(null);
   const [panelOpen, setPanelOpen] = useSaved("practice", true);
   const [lines, setLines] = useSaved<GridLines>("grid", "bars");
+  const [showBars, setShowBars] = useSaved("barNumbers", true); // the numbers over the tracks and the piano roll
+  const rowsHeight = (showBars ? 22 : 14) + 34 + 4; // px: bar numbers, chords, the gold line under them
   const [laneH, setLaneH] = useSaved<number | null>("laneHeight", null); // null: the tracks share the height
   const playerRef = useRef<Player | null>(null);
   const [loadedStems, setLoadedStems] = useState<string[]>([]);
@@ -755,6 +757,17 @@ function Mixdesk({
   const zoomFit = useCallback(() => {
     if (duration) setView({ start: 0, end: duration });
   }, [duration]);
+  const zoomWindow = useCallback(
+    (from: number, to: number) => {
+      if (!duration) return;
+      const w = Math.min(duration, Math.max(MIN_VIEW_SECONDS, to - from));
+      const start = Math.max(0, Math.min(duration - w, (from + to - w) / 2));
+      setView({ start, end: start + w });
+      const pos = playerRef.current?.position ?? 0;
+      if (pos < start || pos > start + w) setFollow(false); // stay on what was picked, not on the playhead
+    },
+    [duration],
+  );
   // The slider: 0 = the whole song, 1 = the closest, each step the same amount of zoom.
   const mostZoom = Math.max(1.001, duration / MIN_VIEW_SECONDS);
   const across: Zoom = {
@@ -815,7 +828,7 @@ function Mixdesk({
   }, [onTimeWheel]);
 
   // Track height: shared out over the screen (null), or as tall as you like (then they scroll).
-  const sharedH = Math.max(LANE_MIN, (timelineBox.h - 57) / Math.max(1, rows.length)); // 57: the rows above them
+  const sharedH = Math.max(LANE_MIN, (timelineBox.h - rowsHeight) / Math.max(1, rows.length));
   const setTall = (h: number) => setLaneH(h <= sharedH + 0.5 ? null : Math.min(LANE_MAX, h));
   const tallBy = useRef((_: number) => {});
   tallBy.current = (f) => setTall((laneH ?? sharedH) * f);
@@ -971,8 +984,17 @@ function Mixdesk({
   // The bar numbers and the chords, on top of the tracks and of the piano roll.
   const timeRows = (selected?: { start: number; end: number } | null, onChord?: (t: number) => void) => (
     <div className="time-rows">
-      <div className="time-row numbers">
-        <div className="side muted small-text">{grid ? "Bars" : "Time"}</div>
+      <div className={`time-row numbers ${showBars ? "" : "slim"}`}>
+        <div className="side">
+          <button
+            className="bars-btn"
+            aria-pressed={showBars}
+            title={showBars ? "Hide the numbers (you can still drag here to set a loop)" : "Show the numbers"}
+            onClick={() => setShowBars(!showBars)}
+          >
+            {grid ? "Bars" : "Time"}
+          </button>
+        </div>
         <Ruler
           duration={duration}
           view={view}
@@ -1020,6 +1042,7 @@ function Mixdesk({
           </div>
         )}
       </div>
+      <div className="time-line" />
     </div>
   );
   const needsAnalysis = (what: string) => (
@@ -1264,6 +1287,8 @@ function Mixdesk({
               showing={showing}
               across={across}
               zoomFit={zoomFit}
+              zoomWindow={zoomWindow}
+              rowsHeight={rowsHeight}
               timeRows={timeRows}
               onSeek={seek}
               onTimeWheel={onTimeWheel}

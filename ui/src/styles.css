@@ -51,8 +51,8 @@
   --ov: #a23b00; /* changed from normal: speed, key */
   --ovf: #ffb46b;
   --ph: #d3231f; /* playhead */
-  --gr: rgba(22, 24, 26, 0.42); /* bar and beat lines */
-  --gr2: rgba(22, 24, 26, 0.16);
+  --gr: rgba(22, 24, 26, 0.21); /* bar and beat lines */
+  --gr2: rgba(22, 24, 26, 0.08);
   --row: rgba(22, 24, 26, 0.09); /* black keys' rows */
   --scale: rgba(224, 165, 18, 0.06); /* the key's notes */
   --tonic: rgba(224, 165, 18, 0.2);
@@ -88,8 +88,8 @@
   --ov: #f2c230;
   --ovf: #f2c230;
   --ph: #fff;
-  --gr: rgba(255, 255, 255, 0.3);
-  --gr2: rgba(255, 255, 255, 0.11);
+  --gr: rgba(255, 255, 255, 0.15);
+  --gr2: rgba(255, 255, 255, 0.055);
   --row: rgba(255, 255, 255, 0.055);
   --scale: rgba(242, 194, 48, 0.055);
   --tonic: rgba(242, 194, 48, 0.15);
@@ -371,11 +371,17 @@ button.link-button:hover { text-decoration: underline; background: none !importa
 /* time rows: bar numbers, then chords; they stay at the top while the tracks scroll */
 .timeline { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; position: relative; user-select: none; -webkit-user-select: none; }
 .timeline-inner { min-height: 100%; position: relative; display: flex; flex-direction: column; }
-.time-rows { position: sticky; top: 0; z-index: 4; flex: none; border-bottom: 1px solid var(--l); background: var(--p); }
+.time-rows { position: sticky; top: 0; z-index: 4; flex: none; background: var(--p); }
+.time-line { height: 4px; background: linear-gradient(var(--gold), var(--gold)) var(--controls) 0 no-repeat, linear-gradient(var(--l), var(--l)) 0 100% / 100% 1px no-repeat; }
 .time-row { display: flex; }
 .time-row > .side { width: var(--controls); flex: none; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-right: 1px solid var(--l); overflow: hidden; }
 .time-row > .side strong { font-weight: 600; }
 .time-row.numbers { height: 22px; border-bottom: 1px solid var(--l2); }
+.time-row.numbers.slim { height: 14px; }
+.time-row.numbers.slim .wave.ruler span { display: none; }
+button.bars-btn { height: 100%; width: 100%; justify-content: flex-start; padding: 0; border: 0; background: none; color: var(--m); font-size: 12.5px; font-weight: 400; }
+button.bars-btn:hover:not(:disabled) { background: none; color: var(--i); text-decoration: underline; }
+.slim button.bars-btn { font-size: 11px; line-height: 12px; }
 .time-row.chords { height: 34px; }
 .time-row .wave { background: var(--lane); }
 
@@ -483,10 +489,12 @@ button.link-button:hover { text-decoration: underline; background: none !importa
 .pr-side canvas { display: block; }
 .pr-roll { flex: 1; min-width: 0; position: relative; cursor: pointer; background: var(--lane); }
 .pr-roll canvas { position: absolute; left: 0; top: 0; }
+.pr-roll.drawing { cursor: crosshair; }
+.zoom-box { position: absolute; border: 2px solid var(--gold); background: color-mix(in srgb, var(--gold) 18%, transparent); pointer-events: none; }
 .pr-info { color: var(--i); font-variant-numeric: tabular-nums; }
 .pr-chord { display: inline-flex; align-items: center; gap: 5px; color: var(--i); }
 .pr-chord button { width: 24px; height: 24px; }
-.roll-over { position: absolute; z-index: 6; inset: 56px 0 0 var(--controls); display: flex; background: var(--lane); }
+.roll-over { position: absolute; z-index: 6; inset: var(--rows) 0 0 var(--controls); display: flex; background: var(--lane); }
 .pop { position: absolute; z-index: 8; right: 12px; top: 68px; width: min(460px, 90%); padding: 12px; background: var(--b); border: 1px solid var(--i); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28); }
 .pop p { margin: 0 0 10px; }
 

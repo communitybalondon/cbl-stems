@@ -31,8 +31,7 @@ const KEYS_WIDTH = 72; // px: the keyboard, left of the roll
 const BLACK_W = 0.62; // black keys: this share of the keyboard's width (white keys run the full width)
 const GOLD = "#e0a512"; // the chord being looked at (inspector)
 const ROW_MIN = 3; // px per semitone (vertical zoom range)
-const ROW_MAX = 30;
-const TIME_ROWS = 57; // px: the bar numbers and chords above the roll
+const ROW_MAX = 48;
 const SAVED = "cbl-stems.pianoRoll"; // vertical zoom, remembered in this browser
 
 function loadSaved(): { rowPx: number; fit: boolean } {
@@ -73,6 +72,8 @@ type Props = {
   showing: string; // "Showing bars 41 to 49"
   across: Zoom;
   zoomFit: () => void;
+  zoomWindow: (start: number, end: number) => void; // show this stretch of time
+  rowsHeight: number; // px: the bar numbers and chords above the roll
   timeRows: (selected: { start: number; end: number } | null, onChord: (t: number) => void) => ReactNode;
   onSeek: (t: number) => void;
   onTimeWheel: (e: WheelEvent, x: number, width: number) => void;
@@ -107,7 +108,7 @@ export default function PianoRoll(props: Props) {
   const [zoom, setZoom] = useState(saved.rowPx); // px per semitone when not fitting (may be fractional while wheeling)
   const [fit, setFit] = useState(saved.fit); // fit the notes' range into the panel height
   const scroller = useRef<HTMLDivElement>(null);
-  const panelH = Math.max(120, useSize(scroller).h - TIME_ROWS);
+  const panelH = Math.max(120, useSize(scroller).h - props.rowsHeight);
   const [info, setInfo] = useState("");
   const [error, setError] = useState("");
   // The chord inspector: a stretch of time (a chord of the chord strip, or a beat) whose notes
@@ -277,12 +278,53 @@ export default function PianoRoll(props: Props) {
   }, [zoom, fit]);
 
   // Vertical zoom keeps the pitch under the mouse (or the middle of the panel) where it is.
+  // Zoom window: press the button, draw a box on the roll, and it fills the screen.
+  const [drawing, setDrawing] = useState(false);
+  const [box, setBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null); // px on the roll
+  const [boxed, setBoxed] = useState(0); // counts boxes, so the roll scrolls there even at the same height
+  function drawBox(e: ReactMouseEvent<HTMLDivElement>) {
+    e.preventDefault();
+    const el = e.currentTarget;
+    const at = (ev: { clientX: number; clientY: number }) => {
+      const r = el.getBoundingClientRect();
+      return { x: clamp(ev.clientX - r.left, 0, r.width), y: clamp(ev.clientY - r.top, 0, r.height), w: r.width };
+    };
+    const a = at(e);
+    const move = (ev: MouseEvent) => {
+      const b = at(ev);
+      setBox({ x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), y0: Math.min(a.y, b.y), y1: Math.max(a.y, b.y) });
+    };
+    const up = (ev: MouseEvent) => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      setBox(null);
+      const b = at(ev);
+      const [w, h] = [Math.abs(b.x - a.x), Math.abs(b.y - a.y)];
+      if (w < 8 || h < 8) return; // a click: still waiting for a box
+      const time = (x: number) => view.start + (x / a.w) * span;
+      props.zoomWindow(time(Math.min(a.x, b.x)), time(Math.max(a.x, b.x)));
+      anchor.current = { pitch: hi + 1 - (a.y + b.y) / 2 / rowPx, y: panelH / 2 };
+      setFit(false);
+      setZoom(clamp(Math.floor(panelH / (h / rowPx)), ROW_MIN, ROW_MAX));
+      setBoxed((n) => n + 1);
+      setDrawing(false);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  }
+  useEffect(() => {
+    if (!drawing) return;
+    const fn = (e: KeyboardEvent) => e.key === "Escape" && setDrawing(false);
+    window.addEventListener("keydown", fn);
+    return () => window.removeEventListener("keydown", fn);
+  }, [drawing]);
+
   const anchor = useRef<{ pitch: number; y: number } | null>(null);
   function zoomRows(next: number, clientY?: number) {
     const sc = scroller.current;
     if (sc) {
       const r = sc.getBoundingClientRect();
-      const y = clientY === undefined ? panelH / 2 : clientY - r.top - TIME_ROWS;
+      const y = clientY === undefined ? panelH / 2 : clientY - r.top - props.rowsHeight;
       anchor.current = { pitch: hi + 1 - (sc.scrollTop + y) / rowPx, y };
     }
     setFit(false);
@@ -294,7 +336,7 @@ export default function PianoRoll(props: Props) {
     anchor.current = null;
     if (sc && a) sc.scrollTop = (hi + 1 - a.pitch) * rowPx - a.y;
     else if (sc && fit) sc.scrollTop = 0;
-  }, [rowPx, fit, hi]);
+  }, [rowPx, fit, hi, boxed]);
   const scale = useMemo(() => {
     if (!keyName) return null;
     const [tonic, mode] = keyName.split(" ");
@@ -708,7 +750,9 @@ export default function PianoRoll(props: Props) {
         onFit={() => {
           props.zoomFit();
           setFit(true);
+          setDrawing(false);
         }}
+        drawZoom={{ on: drawing, toggle: () => setDrawing((d) => !d) }}
       >
         {inspect && inspected ? (
           <span className="pr-chord" title="The notes shown in the marked stretch (Esc to close)">
@@ -743,7 +787,7 @@ export default function PianoRoll(props: Props) {
         {error && <span className="error-text">{error}</span>}
       </TimeBar>
 
-      <div className="roll-area" style={{ "--controls": `${KEYS_WIDTH}px` } as CSSProperties}>
+      <div className="roll-area" style={{ "--controls": `${KEYS_WIDTH}px`, "--rows": `${props.rowsHeight}px` } as CSSProperties}>
         <div className="timeline" ref={scroller}>
           <div className="timeline-inner">
             {props.timeRows(inspect, (t) => inspectAt(t + 0.001))}
@@ -751,9 +795,10 @@ export default function PianoRoll(props: Props) {
               <div className="pr-side">
                 <canvas ref={keysCanvas} style={{ width: KEYS_WIDTH, height }} />
               </div>
-              <div className="pr-roll" ref={rollBox} onMouseDown={onClick}>
+              <div className={`pr-roll ${drawing ? "drawing" : ""}`} ref={rollBox} onMouseDown={drawing ? drawBox : onClick}>
                 <canvas ref={staticCanvas} style={{ width: "100%", height }} />
                 <canvas ref={liveCanvas} style={{ width: "100%", height }} className="pr-live" />
+                {box && <div className="zoom-box" style={{ left: box.x0, top: box.y0, width: box.x1 - box.x0, height: box.y1 - box.y0 }} />}
               </div>
             </div>
           </div>

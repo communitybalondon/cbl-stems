@@ -4,6 +4,13 @@ What each version brings, in a few lines: the app shows the section for the vers
 next to its Update button. packaging/build.py copies the section into dist/ and refuses to
 build without one. Newest first.
 
+## 0.12.1
+
+- Piano roll: press Zoom window, next to Fit, and draw a box to zoom into it.
+- In the dark theme, tracks now have their stem's colour behind the waveform, as in the light one.
+- Click the word Bars to hide or show the bar numbers. Grid lines are half as strong, and a gold line separates the chords from the tracks.
+- Models > Note engines says more clearly how to add a MuScriptor file.
+
 ## 0.12.0
 
 - New look, in light and dark: the sun or moon at the top switches, and the app remembers. It starts with your computer's setting.

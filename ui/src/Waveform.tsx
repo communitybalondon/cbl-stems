@@ -28,8 +28,10 @@ export function drawGrid(g: CanvasRenderingContext2D, grid: Grid, lines: GridLin
 /** Every how many bars there's a line and a number, for bars this many pixels wide. */
 export const barsApart = (barPx: number): number => [1, 2, 4, 8, 16, 32].find((n) => n * barPx >= 30) ?? 64;
 
+const DARK_BLOCK = 0.26; // how strong the block behind the waves is in the dark theme
+
 // Draws one stem's waveform for the visible part of the song, with bar and beat lines.
-// Light: dark waves on a block of the stem's colour; dark: waves in the stem's colour.
+// Light: dark waves on a block of the stem's colour; dark: bright waves on a deep shade of it.
 // Click to move the playhead.
 export default function Waveform({
   peaks,
@@ -70,10 +72,13 @@ export default function Waveform({
       if (grid) drawGrid(g, grid, lines, view, c.width, c.height, dpr);
     };
     g.globalAlpha = dim ? 0.22 : faint ? 0.6 : 1;
-    if (theme === "light") {
+    {
       const gap = Math.round(2 * dpr);
       g.fillStyle = colour;
+      const wave = g.globalAlpha;
+      if (theme === "dark") g.globalAlpha = wave * DARK_BLOCK;
       g.fillRect(0, gap, c.width, c.height - 2 * gap);
+      g.globalAlpha = wave;
     }
     if (!peaks || !duration) return finish();
     const buckets = peaks.length / 2;
