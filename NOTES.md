@@ -26,6 +26,12 @@ The 0.6.0 Mac app opened with no warning (the zip came through his folder, not a
 - Owner: "fine for now, we can improve it later".
 - **Experiment (15 Dec 2026, not released; git branch `experiment/chords-notes`):** piano/bass notes as evidence, an added-9th allowance in major/minor shapes (worship keys play B add9 = B C# F#, which also spells F#sus4), stronger bass when its notes are known. On Falai v1 and v2 then mostly agreed; with no correct chords to compare against it couldn't be judged. Next time: get the right chords for ~1 minute of a song (the owner marks them; a bar table was given in the chat) and score v1, v2 and a trained model (BTC) against them. Falai 2:37-3:07 is a unison riff (bass, keys and guitar together): no chord there is right.
 
+### M9 trial result (25 Dec 2026)
+"From the Inside Out (Live)", 6:19, on the owner's Mac (MPS); 38.8 min for all 12 model runs, about 3 min each (the six-stem separation itself: 2.8 min).
+- **Owner, by ear:** guitars A and B nearly the same, A slightly fewer artefacts. Keys B better: A split the organ into organ + synth, and he heard only organ.
+- **Measured:** A minus B leaves -17.6 dB (electric) and -8.1 dB (acoustic). Synth is -9.6 dB of the keys in A, -24.7 in B; organ -5.5 in A, -2.6 in B. In B, share of the time a part is within 15 dB of the whole keys: organ 86 %, rest 76 %, piano 37 %, digital piano 8 %, synth 2 %. Parts add up within -91 dB or better.
+- **So for 0.11.0 (proposed, waiting for the owner's OK):** guitars from the guitar stem, keys (piano + other together) guided by the whole song, near-empty parts folded into the rest.
+
 ### M9 trial prepared (25 Dec 2026)
 `tools/split_trial.py "part of the song name"`: six stems if needed (kept in data/split-trial, not the library), then electric/acoustic guitar and piano/digital-piano/organ/synth models, each run twice: on the stem (A) and on the whole song (B), to hear which guides the split better. Parts = the stem shared out by a ratio mask of the estimates (STFT 4096/1024), so they add up to the stem; keys get a "rest" part. Writes FLACs + report.json (levels, times, SHA-256 of the models). Rehearsed here with tiny random models; the real ones can't be downloaded in Claude's workspace.
 
