@@ -738,8 +738,9 @@ def score_for(slug: str, stem: str, *, simplify: int = 1, transpose: int = 0, me
     """A stem's score: {"musicxml", "first_beat", "beat_ticks", "beats", ...}."""
     from . import notes as note_store
 
-    if stem not in STEMS:
-        raise ValueError(f"No score for {stem} (vocals, piano, guitar and bass have one).")
+    kind = library.kind_of(stem)
+    if kind not in STEMS:
+        raise ValueError(f"No score for {library.spoken(stem)} (vocals, piano, guitar and bass have one).")
     d = library.song_dir(slug)
     try:
         analysis = json.loads((d / "analysis.json").read_text(encoding="utf-8"))
@@ -752,7 +753,7 @@ def score_for(slug: str, stem: str, *, simplify: int = 1, transpose: int = 0, me
     m = metre_of(label, beats_per_bar)
     data = note_store.read(slug, stem)
     if not data or not data.get("notes"):
-        raise ValueError(f"Find the {stem} notes first (in the piano roll).")
+        raise ValueError(f"Find the {library.spoken(stem)} notes first (in the piano roll).")
     offset = float(data.get("start", 0.0))      # an excerpt run starts later in the song
     raw = [[n[0] + offset, n[1] + offset, n[2] + transpose, n[3] if len(n) > 3 else 0.8] for n in data["notes"]]
 
@@ -775,7 +776,7 @@ def score_for(slug: str, stem: str, *, simplify: int = 1, transpose: int = 0, me
             lyrics = [((bm.beat(t) - first_beat) * m.beat_div, text, kind) for t, text, kind in sung_syllables(slug)]
             lyric_at = align_lyrics([a for a, _, _ in events], [(int(round(p)), t, k) for p, t, k in lyrics], m.beat_div)
             staves = [Staff(events, clef="treble", shift=12 if median < 60 else 0, lyrics=lyric_at)]
-    elif stem == "piano":
+    elif kind == "piano":
         right, left = piano_hands(snap_notes(raw, bm, m, simplify, first_beat), m, simplify)
         if not right and not left:
             raise ValueError("No piano notes left to write (try a less simplified rhythm).")
@@ -802,7 +803,8 @@ def score_for(slug: str, stem: str, *, simplify: int = 1, transpose: int = 0, me
         if (d / "project.json").is_file() else slug
     bpm = float(grid.get("tempo", {}).get("bpm") or analysis.get("tempo", {}).get("bpm") or 90)
     first_number = 1 - (d0 - first_beat) // m.beats
-    part_name = {"bass": "Bass (5-string)", "vocals": "Vocals", "piano": "Piano", "guitar": "Guitar"}[stem]
+    part_name = {"bass": "Bass (5-string)", "vocals": "Vocals", "piano": "Piano", "guitar": "Guitar"}.get(
+        stem, library.spoken(stem).removeprefix("keys ").capitalize())
     xml = build(staves, m, n_bars, key=key_shown, chords=chords, title=title, part_name=part_name,
                 bpm=bpm, first_number=first_number)
     return {

@@ -28,6 +28,7 @@ type Channel = {
   baked: AudioBuffer | null; // the high-quality render for bakedSemis, if in use
   gain: GainNode;
   pan: StereoPannerNode;
+  groupPan: StereoPannerNode;
   source: AudioBufferSourceNode | null;
 };
 
@@ -123,8 +124,9 @@ export class Player {
   private add(stem: string, buffer: AudioBuffer) {
     const gain = this.ctx.createGain();
     const pan = this.ctx.createStereoPanner();
-    gain.connect(pan).connect(this.master);
-    this.channels.set(stem, { buffer, baked: null, gain, pan, source: null });
+    const groupPan = this.ctx.createStereoPanner(); // the pan of the group a part belongs to
+    gain.connect(pan).connect(groupPan).connect(this.master);
+    this.channels.set(stem, { buffer, baked: null, gain, pan, groupPan, source: null });
     this.duration = Math.max(this.duration, buffer.duration);
   }
 
@@ -477,12 +479,13 @@ export class Player {
 
   // --- mixer --------------------------------------------------------------------------
   /** gain is linear (0 = silent); pan is -1 (left) .. 1 (right). Changes are smoothed to avoid clicks. */
-  setChannel(stem: string, gain: number, pan: number) {
+  setChannel(stem: string, gain: number, pan: number, groupPan = 0) {
     const ch = this.channels.get(stem);
     if (!ch) return;
     const now = this.ctx.currentTime;
     ch.gain.gain.setTargetAtTime(gain, now, 0.015);
     ch.pan.pan.setTargetAtTime(pan, now, 0.015);
+    ch.groupPan.pan.setTargetAtTime(groupPan, now, 0.015);
   }
 
   setMaster(gain: number) {
@@ -696,6 +699,26 @@ export class Player {
 
 export function dbToGain(db: number): number {
   return db <= -60 ? 0 : Math.pow(10, db / 20);
+}
+
+/** The waveform of several buffers played together (a split group's parts add up to the stem). */
+export function computeSumPeaks(buffers: AudioBuffer[], buckets = 3000): Float32Array {
+  const out = new Float32Array(buckets * 2);
+  const len = Math.min(...buffers.map((b) => b.length));
+  const per = len / buckets;
+  for (let c = 0; c < Math.min(...buffers.map((b) => b.numberOfChannels)); c++) {
+    const chans = buffers.map((b) => b.getChannelData(c));
+    for (let b = 0; b < buckets; b++) {
+      const end = Math.min(len, Math.floor((b + 1) * per));
+      for (let i = Math.floor(b * per); i < end; i++) {
+        let v = 0;
+        for (const data of chans) v += data[i];
+        if (v < out[b * 2]) out[b * 2] = v;
+        else if (v > out[b * 2 + 1]) out[b * 2 + 1] = v;
+      }
+    }
+  }
+  return out;
 }
 
 /** Min/max per bucket, for drawing a waveform. Both channels are combined. */

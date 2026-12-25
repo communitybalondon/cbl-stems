@@ -1,6 +1,6 @@
 # CBL Stems
 
-A local, RipX-style stem separator and practice tool for church use. Songs are split into vocals, bass, drums, guitar, piano and other on your own computer, then played back in a mixer in your browser, with the beat grid, BPM, key and chords, loops, slow-down, a click, a cifra and a piano roll.
+A local, RipX-style stem separator and practice tool for church use. Songs are split into vocals, bass, drums, guitar, piano and other on your own computer, (guitar and keys can be split further), then played back in a mixer in your browser, with the beat grid, BPM, key and chords, loops, slow-down, a click, a cifra and a piano roll.
 
 **Status: M6, packaged as a Mac app and a Windows installer.** Import songs, separate them, play the stems with volume/pan/mute/solo, see bars, BPM, key and chords, loop sections, slow them down or change the key, make a cifra (lyrics with chords) as PDF or text, see each stem's notes on a piano roll (and as MIDI), export stems or your own mix, and download, add and compare separation models. The full plan is in [CLAUDE.md](CLAUDE.md), and progress is tracked in [NOTES.md](NOTES.md).
 

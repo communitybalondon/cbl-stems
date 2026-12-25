@@ -43,12 +43,17 @@ def apply_pan(stereo: np.ndarray, pan: float) -> np.ndarray:
 
 
 def audible_stems(mixer: dict, stems: list[str]) -> list[str]:
-    """Mute and solo, as in the player: if anything is soloed, only soloed stems play."""
+    """Mute and solo, as in the player: if anything is soloed, only soloed stems play. A group's
+    solo (the row above its parts) plays the parts that aren't muted; its mute covers them all."""
     settings = mixer.get("stems", {})
-    soloed = [s for s in stems if settings.get(s, {}).get("solo")]
-    if soloed:
-        return soloed
-    return [s for s in stems if not settings.get(s, {}).get("mute")]
+
+    def on(name: str | None, what: str) -> bool:
+        return bool(name and settings.get(name, {}).get(what))
+
+    group = {s: library.PART_GROUP.get(s) for s in stems}
+    if any(on(s, "solo") or on(group[s], "solo") for s in stems):
+        return [s for s in stems if on(s, "solo") or (on(group[s], "solo") and not on(s, "mute"))]
+    return [s for s in stems if not on(s, "mute") and not on(group[s], "mute")]
 
 
 def _read(path: Path, start: float, end: float | None) -> tuple[np.ndarray, int]:
@@ -80,9 +85,18 @@ def mix_label(mixer: dict, stems: list[str]) -> str:
     if not playing:
         return "mix - silent"
     left_out = [s for s in stems if s not in playing]
+
+    def named(some: list[str]) -> str:   # a group whose parts are all there is named once
+        names = []
+        for s in some:
+            g = library.PART_GROUP.get(s)
+            whole = g and all(p in some for p in stems if library.PART_GROUP.get(p) == g)
+            names.append(g if whole else library.spoken(s))
+        return ", ".join(dict.fromkeys(names))
+
     if len(left_out) <= len(playing):
-        return "mix without " + ", ".join(left_out)
-    return "mix " + ", ".join(playing) + " only"
+        return "mix without " + named(left_out)
+    return "mix " + named(playing) + " only"
 
 
 def retune(audio: np.ndarray, sr: int, semitones: float = 0, speed: float = 1.0) -> np.ndarray:
@@ -180,37 +194,43 @@ def export(slug: str, run: str, *, kind: str, stems: list[str] | None = None, mi
         raise ValueError("Key change must be within ±12 semitones and speed between 25% and 200%.")
     suffix = f" ({_time_label(start)}-{_time_label(end)})" if (start or end) else ""
     suffix += _retune_label(semitones, speed)
-    # The stems were turned down when written, if they would have clipped; turn them back up.
-    undo = db_to_gain(-float(info.get("gain_db") or 0.0))
     mixer = mixer or {}
+    tracks_shown = library.playing_tracks(info, mixer)
+
+    def undo(track: str) -> float:   # files are turned down when written, if they would clip: turn them back up
+        return 10 ** (-library.track_gain_db(info, track) / 20)
 
     if kind == "stems":
-        chosen = [s for s in (stems or info["stems"]) if s in info["stems"]]
+        chosen = [s for s in (stems or tracks_shown) if s in library.every_track(info)]
         if not chosen:
             raise ValueError("Pick at least one stem.")
         tracks = {}
         sr = 44100
         for s in chosen:
             tracks[s], sr = _read(library.stem_file(slug, run, s), start, end)
+            tracks[s] = tracks[s] * undo(s)
         tracks = retune_tracks(tracks, sr, semitones, speed, keep_tone=keep_tone,
                                drums_keep_pitch=drums_keep_pitch, hq=hq)
-        peak = max(float(np.abs(a).max(initial=0)) for a in tracks.values()) * undo
-        gain = undo if peak <= CEILING else undo * CEILING / peak   # same gain for all: they still add up
+        peak = max(float(np.abs(a).max(initial=0)) for a in tracks.values())
+        gain = 1.0 if peak <= CEILING else CEILING / peak   # same gain for all: they still add up
         names = []
         for s, audio in tracks.items():
-            name = f"{title} - {s}{suffix}.{fmt}"
+            name = f"{title} - {library.spoken(s)}{suffix}.{fmt}"
             _write(out_dir / name, audio * gain, sr, fmt)
             names.append(name)
-        note = "" if gain == undo else f"Turned down {20 * np.log10(undo / gain):.1f} dB so no stem clips."
+        note = "" if gain == 1.0 else f"Turned down {-20 * np.log10(gain):.1f} dB so no stem clips."
     else:
         settings = mixer.get("stems", {})
-        playing = audible_stems(mixer, info["stems"])
+        playing = audible_stems(mixer, tracks_shown)
         sr = 44100
         parts = {}
         for s in playing:
             audio, sr = _read(library.stem_file(slug, run, s), start, end)
-            st = settings.get(s, {})
-            parts[s] = apply_pan(audio * undo * db_to_gain(float(st.get("volume_db", 0.0))), float(st.get("pan", 0.0)))
+            audio = audio * undo(s)
+            for row in (s, library.PART_GROUP.get(s)):   # its own fader and pan, then its group's
+                st = settings.get(row, {}) if row else {}
+                audio = apply_pan(audio * db_to_gain(float(st.get("volume_db", 0.0))), float(st.get("pan", 0.0)))
+            parts[s] = audio
         if not parts:  # everything muted: write silence of the right length
             ref, sr = _read(library.stem_file(slug, run, info["stems"][0]), start, end)
             mix = retune(np.zeros_like(ref), sr, semitones, speed)
@@ -221,7 +241,7 @@ def export(slug: str, run: str, *, kind: str, stems: list[str] | None = None, mi
         mix = mix * db_to_gain(float(mixer.get("master_db", 0.0)))
         peak = float(np.abs(mix).max(initial=0))
         gain = 1.0 if peak <= CEILING else CEILING / peak
-        name = f"{title} - {mix_label(mixer, info['stems'])}{suffix}.{fmt}"
+        name = f"{title} - {mix_label(mixer, tracks_shown)}{suffix}.{fmt}"
         _write(out_dir / name, mix * gain, sr, fmt)
         names = [name]
         note = "" if gain == 1.0 else f"Turned down {-20 * np.log10(gain):.1f} dB so the mix doesn't clip."

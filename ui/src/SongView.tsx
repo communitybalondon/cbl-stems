@@ -31,9 +31,11 @@ import ScorePanel from "./ScorePanel";
 import { usePanel } from "./panels";
 import ExportDialog from "./ExportDialog";
 import PianoRoll from "./PianoRoll";
-import { Player, computePeaks, dbToGain, type Loop } from "./player";
+import { Player, computePeaks, computeSumPeaks, dbToGain, type Loop } from "./player";
 import { ChordStrip, Ruler } from "./Ruler";
 import SeparateDialog, { JobProgress } from "./SeparateDialog";
+import SplitDialog from "./SplitDialog";
+import { GROUPS, audibleTracks, fullName, groupOf, mixerRows, playingTracks, shortName, shownGroups, undoDb, type Group } from "./tracks";
 import { activeJob, INACTIVE_EVENT } from "./useJobs";
 import { quitApp } from "./lifecycle";
 import Waveform, { type Grid, type View } from "./Waveform";
@@ -63,6 +65,12 @@ function remember(runKey: string, stem: string, buffer: AudioBuffer, peaks: Floa
   }
   decoded.set(`${runKey}|${stem}`, { buffer, peaks });
 }
+
+/** Free the tracks of this separation that aren't playing now (a stem just split, or its parts). */
+function forgetOthers(runKey: string, keep: string[]) {
+  for (const k of [...decoded.keys()]) if (k.startsWith(runKey + "|") && !keep.includes(k.slice(runKey.length + 1))) decoded.delete(k);
+}
+const groupPeaks = new Map<string, Float32Array>(); // waveforms of split groups (small, so all are kept)
 
 export default function SongView({ slug, info, jobs }: Props) {
   const [song, setSong] = useState<Song | null>(null);
@@ -99,6 +107,19 @@ export default function SongView({ slug, info, jobs }: Props) {
   useEffect(() => {
     if (doneForSong) reload(true);
   }, [doneForSong, reload]);
+
+  // A split just finished here: show its parts (the engine saved the same in the song's settings).
+  const openedAt = useRef(Date.now());
+  const splitsSeen = useRef(new Set<number>());
+  useEffect(() => {
+    for (const j of jobs) {
+      if (j.kind !== "split" || j.slug !== slug || j.state !== "done" || splitsSeen.current.has(j.id)) continue;
+      splitsSeen.current.add(j.id);
+      const group = j.stems?.[0];
+      if (group && (j.finished_at ?? 0) * 1000 > openedAt.current)
+        setMixer((m) => ({ ...m, split: [...new Set([...(m.split ?? []), group])] }));
+    }
+  }, [jobs, slug]);
 
   const job = activeJob(jobs, slug);
   const run = song?.runs.find((r) => r.name === runName) ?? null;
@@ -315,7 +336,14 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
   const [view, setView] = useState<View>({ start: 0, end: 0 }); // the part of the song on screen
   const [follow, setFollow] = useState(true); // keep the playhead on screen while playing
   const lanesRef = useRef<HTMLDivElement>(null);
-  const allLoaded = loadedStems.length === run.stems.length;
+  // What plays: the stems, with the parts of a stem that's split further in its place.
+  const tracks = useMemo(() => playingTracks(run, mixer), [run, mixer.split]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => mixerRows(run, mixer), [run, mixer.split]); // eslint-disable-line react-hooks/exhaustive-deps
+  const allLoaded = tracks.every((t) => loadedStems.includes(t));
+  const [splitOpen, setSplitOpen] = useState<Group | null>(null);
+  const [sumPeaks, setSumPeaks] = useState<Record<string, Float32Array>>({}); // a split group's own waveform
+  const splitJob = jobs.find((j) => j.slug === slug && j.kind === "split" && (j.state === "queued" || j.state === "running"));
+  const splitFailed = [...jobs].reverse().find((j) => j.slug === slug && j.kind === "split");
 
   // --- beat grid in this run's time (an excerpt starts later in the song) -------------
   // The time signature in use: chosen by hand, or the detected one.
@@ -358,8 +386,15 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
   );
 
   // --- load every stem of this run (in parallel); reload only if the run changed on disk ---
-  const stemsKey = run.stems.join(",");
+  // A part's version: splitting again writes new files with the same names.
+  const versionOf = (track: string) => (groupOf(track) ? (run.splits[groupOf(track)!]?.finished_at ?? "") : "");
+  const tracksKey = tracks.map((t) => `${t}@${versionOf(t)}`).join(",");
+  const firstLoad = useRef(true);
   useEffect(() => {
+    // Splitting or joining a stem changes what plays: carry on from the same spot afterwards.
+    if (!firstLoad.current && !handoff.current && live.current) handoff.current = { ...live.current };
+    firstLoad.current = false;
+    setPlaying(false);
     const player = new Player(run.sample_rate);
     playerRef.current = player;
     const abort = new AbortController();
@@ -367,9 +402,12 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
     setPeaks({});
     setLoadError("");
     const runKey = `${slug}|${run.name}|${run.finished_at}`;
-    for (const stem of run.stems) {
-      const urls = [api.stemUrl(slug, run.name, stem, "flac"), api.stemUrl(slug, run.name, stem, "wav")];
-      const kept = decoded.get(`${runKey}|${stem}`);
+    forgetOthers(runKey, tracks.map((t) => `${t}@${versionOf(t)}`));
+    for (const stem of tracks) {
+      const version = versionOf(stem);
+      const v = version ? `?v=${encodeURIComponent(version)}` : "";
+      const urls = [api.stemUrl(slug, run.name, stem, "flac") + v, api.stemUrl(slug, run.name, stem, "wav") + v];
+      const kept = decoded.get(`${runKey}|${stem}@${version}`);
       const ready = kept
         ? Promise.resolve().then(() => player.addDecoded(stem, kept.buffer))
         : player.load(stem, urls, abort.signal);
@@ -379,7 +417,7 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
           const buf = player.buffer(stem)!;
           // 100 peaks per second, so zooming in still shows detail
           const pk = kept?.peaks ?? computePeaks(buf, Math.max(3000, Math.ceil(buf.duration * 100)));
-          remember(runKey, stem, buf, pk);
+          remember(runKey, `${stem}@${version}`, buf, pk);
           setPeaks((p) => ({ ...p, [stem]: pk }));
           setLoadedStems((s) => [...s, stem]);
           setDuration(player.duration);
@@ -393,26 +431,48 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
       playerRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slug, run.name, run.finished_at, stemsKey]);
+  }, [slug, run.name, run.finished_at, tracksKey]);
 
   useEffect(() => {
-    if (allLoaded) playerRef.current?.setOrder(run.stems);
-  }, [allLoaded, run.stems]);
+    if (allLoaded) playerRef.current?.setOrder(tracks);
+  }, [allLoaded, tracks]);
+
+  // A split group's own waveform: its parts played together (a moment after they're loaded).
+  useEffect(() => {
+    if (!allLoaded) return;
+    const t = setTimeout(() => {
+      for (const g of shownGroups(run, mixer)) {
+        const key = `${slug}|${run.name}|${g}|${run.splits[g]!.finished_at}`;
+        let pk = groupPeaks.get(key);
+        if (!pk) {
+          const buffers = run.splits[g]!.parts.map((p) => playerRef.current?.buffer(p)).filter((b): b is AudioBuffer => !!b);
+          if (!buffers.length) continue;
+          pk = computeSumPeaks(buffers, Math.max(3000, Math.ceil(buffers[0].duration * 100)));
+          groupPeaks.set(key, pk);
+        }
+        const done = pk;
+        setSumPeaks((s) => ({ ...s, [g]: done }));
+      }
+    }, 50);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allLoaded, tracksKey, slug, run.name]);
 
   // --- settings -> player -------------------------------------------------------------
   const settings = useCallback((stem: string): StemSettings => ({ ...defaultStemSettings(), ...mixer.stems[stem] }), [mixer]);
-  const anySolo = run.stems.some((s) => settings(s).solo);
-  const audible = useCallback((stem: string) => (anySolo ? settings(stem).solo : !settings(stem).mute), [anySolo, settings]);
+  const heardTracks = useMemo(() => audibleTracks(tracks, mixer), [tracks, mixer]);
   useEffect(() => {
     const player = playerRef.current;
     if (!player) return;
-    const undo = dbToGain(-run.gain_db); // the stems were turned down to avoid clipping when written
-    for (const stem of run.stems) {
-      const st = settings(stem);
-      player.setChannel(stem, audible(stem) ? dbToGain(st.volume_db) * undo : 0, st.pan);
+    for (const track of tracks) {
+      const st = settings(track);
+      const g = groupOf(track); // a part also goes through its group's fader and pan
+      const gs = g ? settings(g) : null;
+      const gain = dbToGain(st.volume_db) * (gs ? dbToGain(gs.volume_db) : 1) * Math.pow(10, undoDb(run, track) / 20);
+      player.setChannel(track, heardTracks.has(track) ? gain : 0, st.pan, gs?.pan ?? 0);
     }
     player.setMaster(dbToGain(mixer.master_db));
-  }, [mixer, run, loadedStems, settings, audible]);
+  }, [mixer, run, loadedStems, settings, tracks, heardTracks]);
 
   useEffect(() => {
     playerRef.current?.setLoop(practice.loop_on ? practice.loop : null);
@@ -445,7 +505,7 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
   const pitchJobFailed = jobs.some((j) => j.slug === slug && j.kind === "pitch" && j.state === "failed");
   useEffect(() => {
     const p = playerRef.current;
-    if (!p || loadedStems.length !== run.stems.length) return;
+    if (!p || !allLoaded) return;
     const semis = practice.transpose;
     if (!hq || semis === 0) {
       void p.useBaked(null).then(() => setMemory(p.memoryBytes()));
@@ -453,9 +513,9 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
       return;
     }
     let stale = false;
-    const skip = drumsKeepPitch && run.stems.includes("drums") && run.stems.length > 1 ? ["drums"] : [];
+    const skip = drumsKeepPitch && tracks.includes("drums") && tracks.length > 1 ? ["drums"] : [];
     api
-      .pitched(slug, run.name, semis, keepTone, skip)
+      .pitched(slug, run.name, semis, keepTone, skip, tracks)
       .then(async (r) => {
         if (stale) return;
         if (!r.ready) {
@@ -466,7 +526,8 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
         const buffers = new Map<string, AudioBuffer>();
         await Promise.all(
           r.stems.map(async (stem) => {
-            const res = await fetch(api.pitchedUrl(slug, run.name, r.tag, stem));
+            const v = groupOf(stem) ? `?v=${encodeURIComponent(run.splits[groupOf(stem)!]?.finished_at ?? "")}` : "";
+            const res = await fetch(api.pitchedUrl(slug, run.name, r.tag, stem) + v);
             if (!res.ok) throw new Error(`${res.status}`);
             buffers.set(stem, await p.ctx.decodeAudioData(await res.arrayBuffer()));
           }),
@@ -952,18 +1013,23 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
           />
           <span className="db">{dbLabel(mixer.master_db)}</span>
         </label>
-        <button className="small ghost" onClick={() => setMixer({ master_db: 0, stems: {} })} title="All faders to 0 dB, centre, no mute/solo">
+        <button className="small ghost" onClick={() => setMixer((m) => ({ master_db: 0, stems: {}, split: m.split }))} title="All faders to 0 dB, centre, no mute/solo">
           Reset mixer
         </button>
       </div>
 
       {loadError && <div className="banner error">{loadError}</div>}
+      {splitFailed?.state === "failed" && !splitJob && (
+        <div className="banner error">
+          Splitting the {splitFailed.stems?.[0]} didn't work: {splitFailed.error}
+        </div>
+      )}
 
       <div className="panel-title">
         <button className="panel-toggle" onClick={toggleStems} title={stemsOpen ? "Fold up the stems" : "Show the stems"}>
           {stemsOpen ? "▾" : "▸"} Stems
         </button>
-        {!stemsOpen && <span className="muted small-text">{run.stems.length} stems · the transport above still plays them</span>}
+        {!stemsOpen && <span className="muted small-text">{tracks.length} stems · the transport above still plays them</span>}
       </div>
       <div className={`lanes ${stemsOpen ? "" : "collapsed"}`} style={lanesStyle} ref={lanesRef}>
         <div className="lane ruler-row">
@@ -984,7 +1050,7 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
                 {zoomed && <span className="zoom-level">×{Math.round(duration / span)}</span>}
               </div>
             ) : (
-              `Loading stems ${loadedStems.length}/${run.stems.length}…`
+              `Loading stems ${loadedStems.length}/${tracks.length}…`
             )}
           </div>
           <Ruler
@@ -1003,18 +1069,65 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
             <ChordStrip segments={grid.chords} view={view} position={position} onSeek={seek} />
           </div>
         )}
-        {run.stems.map((stem) => {
+        {rows.map(({ track: stem, type }) => {
           const st = settings(stem);
-          const on = audible(stem);
+          const group = (Object.keys(GROUPS) as Group[]).find((g) => (type === "group" ? g === stem : GROUPS[g].of.includes(stem)));
+          const canSplit = type === "stem" && group && GROUPS[group].of.every((s) => run.stems.includes(s));
+          const folded = stem === "keys-rest" ? (run.splits.keys?.folded ?? []) : [];
+          const on = type === "group" ? tracks.some((t) => groupOf(t) === stem && heardTracks.has(t)) : heardTracks.has(stem);
           return (
-            <div key={stem} className={`lane ${on ? "" : "off"}`} style={{ "--c": stemColour(stem) } as CSSProperties}>
+            <div key={`${type}-${stem}`} className={`lane ${type} ${on ? "" : "off"}`} style={{ "--c": stemColour(stem) } as CSSProperties}>
               <div className="lane-controls">
-                <div className="lane-name">{stem}</div>
+                <div className="lane-name">
+                  <span
+                    className="lane-label"
+                    title={folded.length ? `Almost nothing was found for ${folded.map(fullName).join(" and ")}, so it's in here.` : undefined}
+                  >
+                    {shortName(stem)}
+                    {folded.length > 0 && <small> + {folded.map(shortName).join(", ").toLowerCase()}</small>}
+                  </span>
+                  {type !== "part" && group && splitJob?.stems?.[0] === group ? (
+                    (type === "group" || stem === GROUPS[group].of[0]) && (
+                      <span className="muted small-text" title={splitJob.message}>
+                        {splitJob.state === "queued" ? "Waiting…" : `Splitting ${Math.round(splitJob.progress * 100)}%`}
+                      </span>
+                    )
+                  ) : type === "group" && group ? (
+                    <>
+                      <button
+                        className="small split-btn"
+                        title={`Back to ${GROUPS[group].of.join(" and ")} (the parts are kept, so splitting again is instant)`}
+                        onClick={() => setMixer((m) => ({ ...m, split: (m.split ?? []).filter((x) => x !== group) }))}
+                      >
+                        Join
+                      </button>
+                      {group === "keys" && (
+                        <button className="small split-btn" title="Look for other instruments" onClick={() => setSplitOpen(group)}>
+                          Change
+                        </button>
+                      )}
+                    </>
+                  ) : canSplit ? (
+                    <button
+                      className="small split-btn"
+                      title={
+                        group === "guitar"
+                          ? "Split into electric and acoustic guitar"
+                          : "Split piano and other together: piano, organ, synth, electric piano, rest"
+                      }
+                      onClick={() =>
+                        run.splits[group] ? setMixer((m) => ({ ...m, split: [...new Set([...(m.split ?? []), group])] })) : setSplitOpen(group)
+                      }
+                    >
+                      Split
+                    </button>
+                  ) : null}
+                </div>
                 <div className="ms">
-                  {stem !== "drums" && (
+                  {stem !== "drums" && type !== "group" && (
                     <button
                       className="toggle roll"
-                      title={`Show the ${stem} notes in the piano roll (below)`}
+                      title={`Show the ${fullName(stem)} notes in the piano roll (below)`}
                       onClick={(e) => {
                         setRollFocus((f) => ({ stem, n: (f?.n ?? 0) + 1 }));
                         e.currentTarget.blur();
@@ -1040,7 +1153,7 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
                       if (e.altKey) {
                         setMixer((m) => {
                           const stems = { ...m.stems };
-                          for (const s of run.stems) stems[s] = { ...defaultStemSettings(), ...stems[s], solo: s === stem };
+                          for (const s of new Set([...rows.map((r) => r.track), ...run.stems])) stems[s] = { ...defaultStemSettings(), ...stems[s], solo: s === stem };
                           return { ...m, stems };
                         });
                       } else update(stem, { solo: !st.solo });
@@ -1076,7 +1189,7 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
                 </label>
               </div>
               <Waveform
-                peaks={peaks[stem]}
+                peaks={type === "group" ? sumPeaks[stem] : peaks[stem]}
                 duration={duration}
                 view={view}
                 colour={stemColour(stem)}
@@ -1119,7 +1232,7 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
       <PianoRoll
         slug={slug}
         jobs={jobs}
-        stems={run.stems}
+        stems={tracks}
         view={view}
         duration={duration}
         position={position}
@@ -1139,7 +1252,7 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
         <ScorePanel
           slug={slug}
           jobs={jobs}
-          stems={run.stems}
+          stems={tracks}
           position={position}
           offset={run.start || 0}
           transpose={practice.transpose}
@@ -1161,6 +1274,8 @@ function Mixdesk({ slug, run, analysis, analysing, findingChords, canAnalyse, on
           onSeek={seek}
         />
       )}
+
+      {splitOpen && <SplitDialog slug={slug} run={run} group={splitOpen} onClose={() => setSplitOpen(null)} />}
 
       <footer className="song-footer muted small-text">
         <RunDetails run={run} />

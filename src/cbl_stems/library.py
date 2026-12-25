@@ -3,6 +3,7 @@
     source.<ext>                     the original file, untouched
     stems/<run>/<stem>.flac          stems from one separation run
     stems/<run>/run.json             how that run was made
+    stems/<run>/parts/<group>/...    guitar or keys split further (split.py)
     project.json                     title, chosen run, mixer settings (saved by the app)
     exports/                         files written by Export
 
@@ -30,6 +31,28 @@ IMPORT_EXTENSIONS = AUDIO_EXTENSIONS | VIDEO_EXTENSIONS
 
 # Stems are shown in this order when present (anything else goes at the end).
 STEM_ORDER = ["vocals", "guitar", "piano", "bass", "drums", "other"]
+
+# Parts of a stem that was split further (split.py): the group each belongs to, and the kind of
+# stem it's treated as when finding notes or writing a score.
+PART_GROUP = {
+    "electric-guitar": "guitar", "acoustic-guitar": "guitar",
+    "keys-piano": "keys", "keys-electric-piano": "keys", "keys-organ": "keys", "keys-synth": "keys",
+    "keys-rest": "keys",
+}
+PART_KIND = {
+    "electric-guitar": "guitar", "acoustic-guitar": "guitar", "keys-piano": "piano", "keys-electric-piano": "piano",
+    "keys-organ": "other", "keys-synth": "other", "keys-rest": "other",
+}
+
+
+def kind_of(stem: str) -> str:
+    """"electric-guitar" -> "guitar"; a plain stem is its own kind."""
+    return PART_KIND.get(stem, stem)
+
+
+def spoken(stem: str) -> str:
+    """A stem's name in file names and messages: "electric-guitar" -> "electric guitar"."""
+    return stem.replace("-", " ") if stem in PART_GROUP else stem
 
 _SAFE_NAME = re.compile(r"^[\w\-.]+$", re.UNICODE)
 
@@ -224,6 +247,7 @@ def list_runs(folder: Path) -> list[dict]:
             "residual_db": info.get("residual_db"),
             "finished_at": info.get("finished_at", ""),
             "input_file": info.get("input_file", ""),
+            **_splits(run_dir),
         })
     # Full-song runs first, newest first; excerpt (test) runs after them.
     full = [r for r in runs if not r["excerpt"]]
@@ -231,6 +255,49 @@ def list_runs(folder: Path) -> list[dict]:
     full.sort(key=lambda r: r["finished_at"], reverse=True)
     part.sort(key=lambda r: r["finished_at"], reverse=True)
     return full + part
+
+
+def _splits(run_dir: Path) -> dict:
+    """What has been split further: {"splits": {group: split.json}, "heard": {group: models already run}}."""
+    from . import split
+
+    done, ran = {}, {}
+    if (run_dir / "parts").is_dir():
+        for group in split.GROUPS:
+            try:
+                data = json.loads((run_dir / "parts" / group / "split.json").read_text(encoding="utf-8"))
+                if all((run_dir / "parts" / group / f"{p}.flac").is_file() for p in data["parts"]):
+                    done[group] = data
+            except (OSError, ValueError, KeyError):
+                pass
+            if found := split.heard(run_dir, group):
+                ran[group] = found
+    return {"splits": done, "heard": ran}
+
+
+def every_track(run: dict) -> list[str]:
+    """A run's stems and every part they were split into."""
+    return [*run["stems"], *(p for s in run["splits"].values() for p in s["parts"])]
+
+
+def playing_tracks(run: dict, mixer: dict | None) -> list[str]:
+    """The tracks in the mixer, in order: a group that is shown split (mixer["split"]) has its
+    parts in place of its stems."""
+    shown = [g for g in (mixer or {}).get("split") or [] if g in run["splits"]]
+    out: list[str] = []
+    for stem in run["stems"]:
+        group = next((g for g in shown if stem in run["splits"][g]["of"]), None)
+        if group is None:
+            out.append(stem)
+        elif stem == next(s for s in run["stems"] if s in run["splits"][group]["of"]):
+            out += run["splits"][group]["parts"]
+    return out
+
+
+def track_gain_db(run: dict, track: str) -> float:
+    """How much a track's file was turned down when written, in dB (0 or less)."""
+    split = run["splits"].get(PART_GROUP.get(track, ""), {})
+    return float(run.get("gain_db") or 0.0) + float(split.get("gain_db") or 0.0)
 
 
 def chosen_run(project: dict, runs: list[dict]) -> str | None:
@@ -361,7 +428,10 @@ def song_details(slug: str) -> dict:
 
 
 def stem_file(slug: str, run: str, stem: str) -> Path:
-    p = song_dir(slug) / "stems" / _check_name(run) / f"{_check_name(stem)}.flac"
+    folder = song_dir(slug) / "stems" / _check_name(run)
+    if stem in PART_GROUP:
+        folder = folder / "parts" / PART_GROUP[stem]
+    p = folder / f"{_check_name(stem)}.flac"
     if not p.is_file():
         raise KeyError(f"No stem '{stem}' in run '{run}'.")
     return p

@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from "react";
 import { api, formatTime, stemColour, type ExportResult, type Mixer, type Run } from "./api";
 import { semitoneLabel } from "./music";
+import { fullName, playingTracks } from "./tracks";
 
 type Props = {
   slug: string;
@@ -19,7 +20,8 @@ export default function ExportDialog({ slug, run, mixer, duration, loop, transpo
   const [useChange, setUseChange] = useState(changed);
   const [kind, setKind] = useState<"mix" | "stems">("mix");
   const [format, setFormat] = useState<"wav" | "flac">("wav");
-  const [stems, setStems] = useState<Set<string>>(new Set(run.stems));
+  const tracks = playingTracks(run, mixer); // a split stem's parts in its place
+  const [stems, setStems] = useState<Set<string>>(new Set(tracks));
   const [whole, setWhole] = useState(true);
   // With a loop set, the range starts out as the loop (handy for exporting one section).
   const [from, setFrom] = useState(loop ? formatTime(loop.start, true) : "0:00");
@@ -39,7 +41,7 @@ export default function ExportDialog({ slug, run, mixer, duration, loop, transpo
       const res = await api.export(slug, {
         run: run.name,
         kind,
-        stems: kind === "stems" ? run.stems.filter((s) => stems.has(s)) : null,
+        stems: kind === "stems" ? tracks.filter((s) => stems.has(s)) : null,
         mixer,
         format,
         start: whole ? 0 : start,
@@ -86,10 +88,10 @@ export default function ExportDialog({ slug, run, mixer, duration, loop, transpo
               <div className="field">
                 <span>Stems</span>
                 <div className="stem-checks">
-                  {run.stems.map((s) => (
+                  {tracks.map((s) => (
                     <label key={s} className="check" style={{ "--c": stemColour(s) } as CSSProperties}>
                       <input type="checkbox" checked={stems.has(s)} onChange={() => toggle(s)} />
-                      {s}
+                      {fullName(s)}
                     </label>
                   ))}
                 </div>

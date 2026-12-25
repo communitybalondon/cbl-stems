@@ -121,6 +121,31 @@ def demix(
     return result.numpy()
 
 
+def demix_with_retry(model, mix: np.ndarray, *, chunk_size: int, num_overlap: int, batch_size: int, sample_rate: int,
+                     device: torch.device, amp_dtype=None, log: Callable[[str], None] = print,
+                     **kwargs) -> tuple[np.ndarray, int]:
+    """demix(), and if memory runs out again with smaller pieces. Returns (stems, chunk size used)."""
+    while True:
+        try:
+            log(f"Chunk {chunk_size / sample_rate:.1f} s, overlap x{num_overlap}, batch {batch_size}"
+                + (", float16" if amp_dtype else ""))
+            return demix(model, mix, chunk_size=chunk_size, num_overlap=num_overlap, batch_size=batch_size,
+                         device=device, amp_dtype=amp_dtype, **kwargs), chunk_size
+        except Exception as e:  # noqa: BLE001
+            if not _is_oom(e):
+                raise
+            _free_memory(device)
+            if batch_size > 1:
+                batch_size = 1
+            elif chunk_size // 2 >= MIN_CHUNK_SECONDS * sample_rate:
+                chunk_size //= 2
+            else:
+                raise RuntimeError(
+                    "Ran out of memory even with small chunks. Close other apps, or try --device cpu."
+                ) from e
+            log("Out of memory, retrying with smaller pieces...")
+
+
 def _is_oom(e: BaseException) -> bool:
     if isinstance(e, getattr(torch, "OutOfMemoryError", ())):
         return True
@@ -233,27 +258,9 @@ def separate_file(
     amp = amp_dtype_for(device, config)
 
     t1 = time.perf_counter()
-    while True:
-        try:
-            log(f"Chunk {chunk_size / sr:.1f} s, overlap x{overlap}, batch {batch_size}"
-                + (", float16" if amp else ""))
-            out = demix(model, model_in, num_stems=len(stems), chunk_size=chunk_size, num_overlap=overlap,
-                        batch_size=batch_size, device=device, amp_dtype=amp,
-                        progress=progress, should_cancel=should_cancel)
-            break
-        except Exception as e:  # noqa: BLE001
-            if not _is_oom(e):
-                raise
-            _free_memory(device)
-            if batch_size > 1:
-                batch_size = 1
-            elif chunk_size // 2 >= MIN_CHUNK_SECONDS * sr:
-                chunk_size //= 2
-            else:
-                raise RuntimeError(
-                    "Ran out of memory even with small chunks. Close other apps, or try --device cpu."
-                ) from e
-            log("Out of memory, retrying with smaller pieces...")
+    out, chunk_size = demix_with_retry(
+        model, model_in, num_stems=len(stems), chunk_size=chunk_size, num_overlap=overlap, batch_size=batch_size,
+        sample_rate=sr, device=device, amp_dtype=amp, progress=progress, should_cancel=should_cancel, log=log)
     separate_seconds = time.perf_counter() - t1
 
     if normalize:
@@ -280,6 +287,9 @@ def separate_file(
     if not source_copy.exists():
         shutil.copy2(input_file, source_copy)
     written = [name for name in stems if not keep_stems or name in keep_stems]
+    from . import split
+
+    split.forget(out_dir)   # parts split from the stems being replaced
     for name, audio in zip(stems, out):
         if name in written:
             audio_io.write_flac(out_dir / f"{name}.flac", audio * gain, sr)

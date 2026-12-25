@@ -35,10 +35,10 @@ class Job:
     slug: str
     title: str
     model_id: str | None
-    kind: str = "separate"               # "separate", "analyse", "chords", "pitch", "lyrics", "notes", "download" or "add_model"
+    kind: str = "separate"               # "separate", "analyse", "chords", "pitch", "lyrics", "notes", "split", "download" or "add_model"
     language: str | None = None          # lyrics: "pt", "en"... (None = detect)
     device: str = "auto"
-    stems: list[str] | None = None       # stems to keep (None = all)
+    stems: list[str] | None = None       # stems to keep (None = all); split: the group, e.g. ["keys"]
     state: str = "queued"                # queued, running, done, failed, cancelled
     progress: float = 0.0                # 0..1 of the separation itself
     message: str = "Waiting"
@@ -78,7 +78,19 @@ def real_work(job: Job, progress, should_cancel, log) -> str:
 
         p = job.payload or {}
         pitch_hq.render(job.slug, p["run"], int(p["semitones"]), bool(p.get("formant")), p.get("skip") or [],
-                        progress=progress, should_cancel=should_cancel, log=log)
+                        p.get("tracks"), progress=progress, should_cancel=should_cancel, log=log)
+        return ""
+    if job.kind == "split":
+        from . import split
+
+        p = job.payload or {}
+        group = (job.stems or [""])[0]
+        split.split(job.slug, p["run"], group, p.get("look_for"), device=job.device, progress=progress,
+                    should_cancel=should_cancel, log=log)
+        # Show the parts in place of the stem (the song page does the same if it's open).
+        mixer = dict(library.read_project(library.song_dir(job.slug)).get("mixer") or {"master_db": 0, "stems": {}})
+        mixer["split"] = sorted({*(mixer.get("split") or []), group})
+        library.update_project(job.slug, {"mixer": mixer})
         return ""
     if job.kind == "chords":
         from . import analysis
@@ -162,7 +174,7 @@ class JobManager:
     # --- used by the web server ---------------------------------------------
     def submit(self, slug: str, model_id: str | None, device: str = "auto", stems: list[str] | None = None,
                kind: str = "separate", language: str | None = None, payload: dict | None = None) -> Job:
-        if kind not in ("separate", "analyse", "chords", "pitch", "lyrics", "notes"):
+        if kind not in ("separate", "analyse", "chords", "pitch", "lyrics", "notes", "split"):
             raise ValueError(f"Unknown job kind '{kind}'")
         folder = library.song_dir(slug)  # raises if the song doesn't exist
         title = library.song_summary(folder)["title"]
@@ -286,6 +298,9 @@ class JobManager:
                         return
                     if text.startswith("Device: "):
                         job.device_name = job.device_name or text.removeprefix("Device: ")
+                    elif job.kind == "split":   # (the time left counts from the first model's first piece)
+                        if text.startswith(("Finding the", "Finding what", "Downloading", "Loading", "Out of memory")):
+                            job.message = text
                     elif text.startswith(("Chunk ", "Finding the beats", "Listening")):  # just before the slow part
                         job.message = "Separating" if text.startswith("Chunk") else text.split(" (")[0]
                         if job.progress_started_at is None:  # the time-left estimate counts from here

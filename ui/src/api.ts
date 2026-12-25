@@ -90,6 +90,18 @@ export type Run = {
   separate_seconds: number | null;
   residual_db: number | null;
   finished_at: string;
+  splits: Partial<Record<"guitar" | "keys", SplitInfo>>; // stems split further (split.py)
+  heard: Partial<Record<"guitar" | "keys", string[]>>; // the split models already run
+};
+
+/** How a group was split further. */
+export type SplitInfo = {
+  of: string[]; // the stems it was made from
+  parts: string[];
+  folded: string[]; // parts with almost nothing in them, added to the rest
+  looked_for: string[];
+  gain_db: number;
+  finished_at: string;
 };
 
 export type ChordSegment = { start: number; end: number; chord: string; root: string | null; bass: string | null };
@@ -155,7 +167,8 @@ export function defaultPractice(): PracticeSettings {
 }
 
 export type StemSettings = { volume_db: number; pan: number; mute: boolean; solo: boolean };
-export type Mixer = { master_db: number; stems: Record<string, StemSettings> };
+/** split: the groups shown as their parts ("guitar", "keys"). A group's own fader is in stems too. */
+export type Mixer = { master_db: number; stems: Record<string, StemSettings>; split?: string[] };
 
 export type Project = {
   title?: string;
@@ -188,7 +201,7 @@ export type Job = {
   slug: string;
   title: string;
   model_id: string | null;
-  kind: "separate" | "analyse" | "chords" | "pitch" | "lyrics" | "notes" | "download" | "add_model";
+  kind: "separate" | "analyse" | "chords" | "pitch" | "lyrics" | "notes" | "split" | "download" | "add_model";
   device: string;
   stems: string[] | null;
   state: "queued" | "running" | "done" | "failed" | "cancelled";
@@ -277,11 +290,15 @@ export const api = {
   separate: (slugs: string[], model_id: string, device: string | null, stems: string[] | null) =>
     call<{ added: number[] }>("POST", "/api/jobs", { slugs, model_id, device, stems }),
   analyse: (slugs: string[]) => call<{ added: number[] }>("POST", "/api/jobs", { slugs, kind: "analyse" }),
-  pitched: (slug: string, run: string, semitones: number, formant: boolean, skip: string[]) =>
+  splitModels: () => call<{ installed: string[]; size_mb: number }>("GET", "/api/split-models"),
+  split: (slug: string, run: string, group: string, look_for: string[] | null) =>
+    call<{ added: number[] }>("POST", "/api/jobs", { slugs: [slug], kind: "split", run, stems: [group], look_for }),
+  pitched: (slug: string, run: string, semitones: number, formant: boolean, skip: string[], tracks: string[]) =>
     call<PitchedStatus>("POST", `/api/songs/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run)}/pitched`, {
       semitones,
       formant,
       skip,
+      tracks,
     }),
   pitchedUrl: (slug: string, run: string, tag: string, stem: string) =>
     `/api/songs/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run)}/pitched/${tag}/${encodeURIComponent(stem)}.flac`,
@@ -360,6 +377,14 @@ export const STEM_COLOURS: Record<string, string> = {
   bass: "#60a5fa",
   drums: "#fb923c",
   other: "#94a3b8",
+  "electric-guitar": "#4ade80",
+  "acoustic-guitar": "#a3e635",
+  keys: "#a78bfa",
+  "keys-piano": "#c4b5fd",
+  "keys-electric-piano": "#f0abfc",
+  "keys-organ": "#818cf8",
+  "keys-synth": "#e879f9",
+  "keys-rest": "#94a3b8",
 };
 
 export function stemColour(stem: string): string {

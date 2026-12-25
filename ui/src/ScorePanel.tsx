@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Job } from "./api";
 import { usePanel } from "./panels";
+import { groupOf, kindOf, shortName } from "./tracks";
 
 // The Score panel (M8): a stem's notes as sheet music, drawn by alphaTab from the MusicXML the
 // engine writes (score.py). The cursor follows what you hear; clicking a note jumps there.
@@ -75,7 +76,11 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
   const [open, toggleOpen] = usePanel("score", false);
   const [wanted, setStem] = useState(saved.stem ?? "vocals");
   // the stem asked for if this song has it, else the first that has a score
-  const stem = stems.includes(wanted) ? wanted : (SCORE_STEMS.find(([s]) => stems.includes(s))?.[0] ?? wanted);
+  // (a split stem's parts are offered in its place: each guitar, the piano of the keys...)
+  const choices: [string, string][] = SCORE_STEMS.flatMap(([kind, label]) =>
+    stems.filter((s) => kindOf(s) === kind).map((s): [string, string] => [s, groupOf(s) ? shortName(s) + (kind === "guitar" ? " (chords)" : "") : label]),
+  );
+  const stem = choices.some(([s]) => s === wanted) ? wanted : (choices[0]?.[0] ?? wanted);
   const [simplify, setSimplify] = useState(saved.simplify ?? 1);
   const [scale, setScale] = useState(saved.scale ?? 0.9);
   const [tab, setTab] = useState(saved.tab ?? false); // bass: tab under the notation
@@ -268,7 +273,6 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
 
   const q = new URLSearchParams({ simplify: String(simplify), transpose: String(transpose) });
   if (metre) q.set("metre", metre);
-  const has = (s: string) => stems.includes(s);
 
   return (
     <section className="score-panel">
@@ -280,7 +284,7 @@ export default function ScorePanel({ slug, jobs, stems, position, offset, transp
         </h2>
         {open && (
           <div className="score-tools">
-            {SCORE_STEMS.filter(([s]) => has(s)).map(([s, label]) => (
+            {choices.map(([s, label]) => (
               <button key={s} className={`small ${stem === s ? "primary" : ""}`} onClick={() => setStem(s)}>
                 {label}
               </button>

@@ -98,7 +98,7 @@ def detect(mono: np.ndarray, stem: str, progress: Callable[[float], None] | None
     """mono: float audio at 22 050 Hz. Returns [[start, end, pitch, velocity], ...] sorted by start."""
     from . import basic_pitch as bp
 
-    cfg = SETTINGS.get(stem, DEFAULT_SETTINGS)
+    cfg = SETTINGS.get(library.kind_of(stem), DEFAULT_SETTINGS)
     out = bp.run_inference(mono.astype(np.float32), bp.Model(), progress=progress)
     min_len = int(round(cfg["min_ms"] / 1000 * bp.AUDIO_SAMPLE_RATE / bp.FFT_HOP))
     events = bp.output_to_notes_polyphonic(
@@ -187,7 +187,8 @@ def transcribe(slug: str, stems: list[str] | None = None, run: str | None = None
     from . import note_engines
 
     chosen = _run_for(slug, run)
-    todo = [s for s in (stems or pitched_stems(chosen["stems"])) if s in chosen["stems"] and s not in NOT_PITCHED]
+    todo = [s for s in (stems or pitched_stems(chosen["stems"])) if s in library.every_track(chosen)
+            and s not in NOT_PITCHED]
     auto = engine == "auto"
     if not auto and engine != "basic_pitch":
         if stems is None:
@@ -221,10 +222,10 @@ def transcribe(slug: str, stems: list[str] | None = None, run: str | None = None
                 log(f"{note_engines.ENGINES[use]['name']} couldn't run here ({e}). Using Basic Pitch instead.")
                 use = "basic_pitch"
         if use == "basic_pitch":
-            log(f"Finding the {stem} notes")
+            log(f"Finding the {library.spoken(stem)} notes")
             audio = audio_io.load(library.stem_file(slug, chosen["name"], stem), 22050, 2).mean(axis=0)
             notes = detect(audio, stem, progress=lambda f: step(f * 0.6))
-            info = {"method": METHOD, "settings": SETTINGS.get(stem, DEFAULT_SETTINGS)}
+            info = {"method": METHOD, "settings": SETTINGS.get(library.kind_of(stem), DEFAULT_SETTINGS)}
         engine_used = use
         data = {
             "version": 1,
@@ -248,11 +249,11 @@ def _with_engine(engine, slug, run_name, stem, device, log, step, should_cancel)
     """A stem's notes with one of note_engines' models, with Basic Pitch's clean-up."""
     from . import devices, note_engines
 
-    log(f"Finding the {stem} notes with {note_engines.ENGINES[engine]['name']}")
+    log(f"Finding the {library.spoken(stem)} notes with {note_engines.ENGINES[engine]['name']}")
     notes, info = note_engines.find(engine, stem, library.stem_file(slug, run_name, stem),
                                     devices.pick(device or "auto"), log=log, progress=step,
                                     should_cancel=should_cancel)
-    cfg = SETTINGS.get(stem, DEFAULT_SETTINGS)   # the same clean-up as Basic Pitch's
+    cfg = SETTINGS.get(library.kind_of(stem), DEFAULT_SETTINGS)   # the same clean-up as Basic Pitch's
     if cfg.get("mono"):
         notes = one_at_a_time(notes)
     if cfg.get("legato"):
@@ -330,4 +331,6 @@ def to_midi(notes: list[list[float]], bpm: float | None = None, transpose: int =
     return buf.getvalue()
 
 
-GM_PROGRAMS = {"piano": 0, "guitar": 25, "bass": 33, "vocals": 52, "other": 48}
+GM_PROGRAMS = {"piano": 0, "guitar": 25, "bass": 33, "vocals": 52, "other": 48,
+               "electric-guitar": 27, "acoustic-guitar": 25, "keys-piano": 0, "keys-electric-piano": 4,
+               "keys-organ": 16, "keys-synth": 81, "keys-rest": 48}

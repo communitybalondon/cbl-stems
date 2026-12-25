@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { stemColour, formatTime, type ChordSegment, type Job } from "./api";
+import { fullName, kindOf } from "./tracks";
 import { chordFromNotes, usesFlats, type NamedChord } from "./music";
 import { ChordStrip } from "./Ruler";
 import { usePanel } from "./panels";
@@ -86,8 +87,17 @@ export default function PianoRoll(props: Props) {
   const [open, toggleOpen, setOpen] = usePanel("pianoRoll");
   const section = useRef<HTMLElement>(null);
   const pitched = stems.filter((s) => s !== "drums");
-  const [available, setAvailable] = useState<string[]>([]);
-  const [chosen, setChosen] = useState<string[]>([]);
+  const pitchedKey = pitched.join(",");
+  const [found, setFound] = useState<string[]>([]); // every stem or part with notes
+  const [picked, setChosen] = useState<string[]>([]);
+  // Only what the mixer shows now: a split stem's parts in its place.
+  const available = useMemo(() => found.filter((s) => pitchedKey.split(",").includes(s)), [found, pitchedKey]);
+  const chosen = useMemo(() => {
+    const still = picked.filter((s) => available.includes(s));
+    if (still.length) return still;
+    const first = ["piano", "bass", "vocals", "guitar", "other"].flatMap((k) => available.filter((s) => kindOf(s) === k))[0];
+    return first ? [first] : [];
+  }, [picked, available]);
   const [files, setFiles] = useState<Record<string, NoteFile>>({}); // key: "stem|engine"
   const [meta, setMeta] = useState<NotesMeta | null>(null);
   const [compareWith, setCompareWith] = useState<string | null>(null); // a second engine, outlined
@@ -108,22 +118,16 @@ export default function PianoRoll(props: Props) {
     fetch(`/api/songs/${encodeURIComponent(slug)}/notes`)
       .then((r) => r.json())
       .then((d: NotesMeta) => {
-        setAvailable(d.available);
+        setFound(d.available);
         setMeta(d);
         setFiles({});
-        setChosen((c) => {
-          const still = c.filter((s) => d.available.includes(s));
-          if (still.length) return still;
-          const first = ["piano", "bass", "vocals", "guitar", "other"].find((s) => d.available.includes(s));
-          return first ? [first] : [];
-        });
       })
       .catch((e) => setError(String(e)));
   }, [slug]);
   useEffect(load, [load]);
 
   const job = jobs.find((j) => j.slug === slug && j.kind === "notes" && (j.state === "queued" || j.state === "running"));
-  const doneCount = jobs.filter((j) => j.slug === slug && j.kind === "notes" && j.state === "done").length;
+  const doneCount = jobs.filter((j) => j.slug === slug && (j.kind === "notes" || j.kind === "split") && j.state === "done").length;
   const failed = [...jobs].reverse().find((j) => j.slug === slug && j.kind === "notes" && j.state === "failed");
   useEffect(() => {
     if (doneCount) load();
@@ -213,7 +217,7 @@ export default function PianoRoll(props: Props) {
     setOpen(true);
     setInfo("");
     if (available.includes(focus.stem)) setChosen([focus.stem]);
-    else setInfo(`No ${focus.stem} notes yet: press Find notes.`);
+    else setInfo(`No ${fullName(focus.stem)} notes yet: press Find notes.`);
     section.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.n]);
@@ -221,14 +225,15 @@ export default function PianoRoll(props: Props) {
   /** The engine menu on a stem's button: shows that stem with the chosen engine. */
   function chipEngine(stem: string, engine: string) {
     setInfo("");
-    setChosen((c) => (c[0] === stem ? c : [stem]));
+    setChosen(chosen[0] === stem ? chosen : [stem]);
     if (stem !== primary) setPending(null);
     void pickEngine(stem, engine);
   }
 
   function toggle(stem: string, e: ReactMouseEvent) {
     setInfo("");
-    setChosen((c) => {
+    setChosen(() => {
+      const c = chosen; // (what's shown, which may be the default choice)
       if (c.includes(stem)) return c.length > 1 ? c.filter((s) => s !== stem) : c;
       // Shift/Cmd-click adds a second stem on top; a plain click shows just this one.
       if (e.shiftKey || e.metaKey || e.ctrlKey) return [...c, stem].slice(-2);
@@ -601,7 +606,7 @@ export default function PianoRoll(props: Props) {
       const hit = l.notes.find(([s, en, p]) => p + transpose === pitch && s - 0.02 <= t && t <= en + 0.02);
       if (hit) {
         const where = grid ? barBeat(grid, hit[0]) : "";
-        setInfo(`${noteName(pitch, flats)} · ${l.stem} · ${formatTime(hit[0], true)}${where ? ` · ${where}` : ""} · ${((hit[1] - hit[0]) * 1000).toFixed(0)} ms`);
+        setInfo(`${noteName(pitch, flats)} · ${fullName(l.stem)} · ${formatTime(hit[0], true)}${where ? ` · ${where}` : ""} · ${((hit[1] - hit[0]) * 1000).toFixed(0)} ms`);
         onSeek(hit[0]);
         return;
       }
@@ -650,7 +655,7 @@ export default function PianoRoll(props: Props) {
           {pitched.map((s) => {
             const has = available.includes(s);
             const on = chosen.includes(s);
-            const options = meta ? meta.catalogue.filter((c) => c.stems === null || c.stems.includes(s)) : [];
+            const options = meta ? meta.catalogue.filter((c) => c.stems === null || c.stems.includes(kindOf(s))) : [];
             const shown = s === primary && pending ? pending : engineOf(s);
             return (
               <span
@@ -664,14 +669,14 @@ export default function PianoRoll(props: Props) {
                   onClick={(e) => toggle(s, e)}
                   title={has ? "Show this stem (Shift-click: show it on top of the current one)" : "Notes not found yet: press Find notes"}
                 >
-                  {s}
+                  {fullName(s)}
                 </button>
                 {has && options.length > 1 && (
                   <select
                     className="chip-engine"
                     value={shown ?? ""}
                     onChange={(e) => chipEngine(s, e.target.value)}
-                    title={`How the ${s} notes are found (saved for this song; MIDI export and the 'Original + notes' chords use it too)`}
+                    title={`How the ${fullName(s)} notes are found (saved for this song; MIDI export and the 'Original + notes' chords use it too)`}
                   >
                     {options.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -758,12 +763,12 @@ export default function PianoRoll(props: Props) {
               onClick={() => findNotes(upgrade)}
               title={`These notes were found before ${engineName(upgradeTo)} was the default. Find them again with it (the old ones stay in each stem's menu).`}
             >
-              Find with {engineName(upgradeTo)} ({upgrade.join(", ")})
+              Find with {engineName(upgradeTo)} ({upgrade.map(fullName).join(", ")})
             </button>
           )}
           {missing.length > 0 && !job && (
             <button className={available.length ? "small" : "small primary"} onClick={() => findNotes(missing)}>
-              Find notes{available.length ? ` (${missing.join(", ")})` : ""}
+              Find notes{available.length ? ` (${missing.map(fullName).join(", ")})` : ""}
             </button>
           )}
           {chosen.map((s) => (
@@ -771,9 +776,9 @@ export default function PianoRoll(props: Props) {
               key={s}
               className="button small"
               href={`/api/songs/${encodeURIComponent(slug)}/notes/${encodeURIComponent(s)}.mid?transpose=${transpose}&engine=${encodeURIComponent(engineOf(s) ?? "basic_pitch")}`}
-              title={`MIDI file of the ${s} notes${transpose ? ", in the changed key" : ""}`}
+              title={`MIDI file of the ${fullName(s)} notes${transpose ? ", in the changed key" : ""}`}
             >
-              MIDI {s}
+              MIDI {fullName(s)}
             </a>
           ))}
           {available.length > 0 && !job && (
@@ -793,7 +798,7 @@ export default function PianoRoll(props: Props) {
           return (
             <div className="pr-pending">
               <button className="small primary" disabled={!!job} onClick={() => void findNotes([primary], pending)}>
-                Find the {primary} notes with {engineName(pending)}
+                Find the {fullName(primary)} notes with {engineName(pending)}
               </button>
               <span className="muted small-text">
                 {e?.about}

@@ -4,6 +4,17 @@ What each version brings, in a few lines: the app shows the section for the vers
 next to its Update button. packaging/build.py copies the section into dist/ and refuses to
 build without one. Newest first.
 
+## 0.11.0
+
+- New: split a stem further. Press Split on the Guitar track for electric and acoustic guitar, or on Piano or Other
+  for the keys: piano, organ, synth, electric piano, and Rest for everything else. It works on songs you've already separated.
+- The parts sit under their own track, each with volume, pan, mute, solo and piano roll. The track above works on all of them.
+  Export, key change and the score (guitars and pianos) use them too. Join goes back; splitting again is then instant.
+- It's slow: about as long as separating the whole song, for each instrument. You can keep playing meanwhile.
+  Each instrument needs a 78 MB download the first time.
+- For the keys, tick only what the song has: leaving out a synth that isn't there keeps the organ whole.
+  An instrument that's hardly there goes into Rest.
+
 ## 0.10.1
 
 - Score: piano on a grand staff, guitar as rhythm slashes under the chord names, and a Tab switch for bass

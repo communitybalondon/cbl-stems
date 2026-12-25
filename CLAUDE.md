@@ -37,7 +37,7 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 - **UI:** Vite + React + TypeScript (same as CBL Loops). HTML Canvas for waveforms and the piano roll. Web Audio API for playback.
 - **Time-stretch for practice speed:** Signalsmith Stretch (MIT, npm `signalsmith-stretch`, runs in an AudioWorklet). One node with 2 channels per stem. The same library can do pitch-shift later for key change.
 
-## Code map (0.10.1)
+## Code map (0.11.0)
 ```
 src/cbl_stems/
   cli.py          command line: app, info, models, download, separate, analyse, notes, add-model, set-default,
@@ -70,6 +70,8 @@ src/cbl_stems/
   basic_pitch/    Basic Pitch's ONNX model + note code, copied (Apache 2.0; package needs old TensorFlow)
   web/            the BUILT browser app (committed, so users don't need Node)
   separate.py     chunked inference (demix) + a full file-in/stems-out job + run.json report
+  split.py        split the guitar / the keys further (M9): one model per instrument + ratio mask; parts in
+                  stems/<run>/parts/<group>/
   msst_bridge.py  builds a model from vendor/msst; safe weight loading
   registry.py     reads models/registry.yaml + the user's registry.local.yaml
   model_manager.py  the Models screen: status, check, delete, add a model (files or links, test-loaded)
@@ -101,7 +103,8 @@ ui/                    browser app source (Vite + React + TS); `npm run build` w
   src/Library.tsx, SeparateDialog.tsx, SongView.tsx, Ruler.tsx (bars + chords), Waveform.tsx, ExportDialog.tsx,
   CifraPanel.tsx (cifra view/editor), PianoRoll.tsx (canvas piano roll + chord inspector; each stem button has its note-engine menu), ScorePanel.tsx (alphaTab score + cursor), Models.tsx (Models screen + Add a model),
   Welcome.tsx (packaged app's first start + songs folder), lifecycle.ts (Quit / Restart), music.ts (transposition),
-  panels.ts (song page sections that fold up)
+  panels.ts (song page sections that fold up), tracks.ts (groups and parts: the same rules as library.py/export.py),
+  SplitDialog.tsx
 ```
 
 ### How the app fits together
@@ -145,6 +148,8 @@ data/library/<song-slug>/
   source.<ext>              original file, untouched
   stems/<model-id>/<stem>.flac   24-bit FLAC; runs from several models can sit side by side
   stems/<model-id>/run.json      model, device, timings, gain_db, residual_db
+  stems/<model-id>/parts/<group>/<part>.flac, split.json   guitar / keys split further   (M9)
+  stems/<model-id>/parts/heard/  the split models' estimates (kept, so other choices are quick)
   analysis.json             beats, downbeats, beat numbers, BPM summary, key (+ confidence), chords, metres   (M2)
   lyrics.json               words with times (Whisper), pasted lyrics                     (M3)
   cifra.json                chord chart: sections, lines, words with chords, interludes   (M3)
@@ -206,12 +211,13 @@ On first start: the songs folder, download a model (BS-RoFormer SW or HTDemucs 6
   - Order: bass + vocal lead sheet first, then piano once M7's engines are chosen, then bass tab.
 - **Self-updates** (owner, 20 Dec 2026, after M7; done before M8): *(Built 20 Dec 2026 as 0.9.1; see NOTES.md.)* The app checks the public releases repo `communitybalondon/cbl-stems-releases` (owner's choice over a church web page) for a signed `latest.json`, shows what's new and an Update button in the Library, downloads the code package (~4 MB), and the launcher installs it on Restart; if it fails, back to the previous version. Releases: `packaging/release.py` on the owner's Mac (gh). Updates replace the app's code, not the launcher: a launcher change means raising `LAUNCHER_API` (launcher.py) and `MIN_LAUNCHER` (release.py) together, and the apps then offer the new installer instead.
 
-- **M9, split further** (owner, 25 Dec 2026): guitar -> electric + acoustic; keys (piano + other) -> piano, digital piano, organ, synth, rest (pads). "Split further" works on stems already separated; the parts add up to the stem. Models: MVSep Mega 53 stems (ZFTurbo, MSST v1.0.21), one ~78 MB BS-RoFormer per instrument (noblebarkrr on HF); no licence stated: private use, link, don't redistribute. *Trial first: `tools/split_trial.py` on the owner's "From the Inside Out" (Hillsong UNITED), then build as 0.11.0.*
+- **M9, split further** (owner, 25 Dec 2026): *(Built 25 Dec 2026 as 0.11.0: guitar from its stem, keys guided by the whole song, near-empty parts go into Rest; see NOTES.md.)* guitar -> electric + acoustic; keys (piano + other) -> piano, digital piano, organ, synth, rest (pads). "Split further" works on stems already separated; the parts add up to the stem. Models: MVSep Mega 53 stems (ZFTurbo, MSST v1.0.21), one ~78 MB BS-RoFormer per instrument (noblebarkrr on HF); no licence stated: private use, link, don't redistribute.
 - **M10, more note engines** (owner, 25 Dec 2026; after M9): MuScriptor Large (gated separately on HF, about 5.6 GB), ByteDance piano (MIT code, weights CC BY 4.0, 172 MB, Zenodo 4034264), aria-amt if its weights' licence allows (code Apache 2.0). YourMT3+: skipped (owner agreed: much weaker in MuScriptor's own tests, GPL, heavy dependencies).
 - **M11, new interface** (owner, 25 Dec 2026; after M10, as 0.12.0): **look B, Timeline, chosen by the owner**, in light and dark (dark uses option A's colours). Mockups: Design canvas "CBL Stems makeover options", page "Timeline, light and dark". One fixed screen, transport always visible, nothing jumping while loading (measured: panels push each other on song load and when the score opens), not generic "AI-looking". The owner's list:
-  - Four tabs: Stems, Piano roll, Scores, Chords (cifra). Library, Separate again, Models, Export, Light/Dark and Quit always in the header.
+  - Light/dark is a sun/moon icon without a box, left of Separate again.
+  - Four tabs: Stems, Piano roll, Scores, Chords (cifra). Library, Separate again, Models, Export and Quit always in the header.
   - Tracks: level, pan, mute, solo, plus piano-roll and score icons that open that tab with that stem selected (none for drums).
-  - Split further lives on the track itself (Split / Join); the parts appear as indented sub-tracks, and the parent's mute and solo cover them.
+  - Split further lives on the track itself (Split / Join, as built in 0.11.0); the parts are indented sub-tracks. Piano and Other split together into one Keys group.
   - Zoom across and zoom up/down (buttons and slider) on both Stems and Piano roll; grid over the stems: Off, Bars, Beats.
   - Practice panel: speed buttons snap to 90, 75, 50, 25 % (and back up); the word and number change colour when speed or key is not the original; the key shows the original in brackets; a gear holds Keep tone, Drums keep their pitch, High quality; one-click resets.
 

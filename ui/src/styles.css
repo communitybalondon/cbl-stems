@@ -414,3 +414,13 @@ button.panel-toggle:hover { color: var(--accent); }
 .cifra-panel.collapsed > :not(.cifra-bar) { display: none; }
 .cifra-panel.collapsed .cifra-bar > :not(h2) { display: none; }
 .cifra-bar h2 .panel-toggle, .pr-title h2 .panel-toggle { color: var(--text); }
+
+/* stems split further: the group's own lane, then its parts, indented */
+.lane-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.lane-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.lane-label small { font-weight: 400; color: var(--muted); text-transform: none; }
+.lane-name .small-text { font-weight: 400; text-transform: none; white-space: nowrap; }
+button.split-btn { padding: 1px 7px; font-size: 11.5px; font-weight: 500; flex: none; }
+.lane.group { background: var(--panel-2); }
+.lane.part .lane-controls { margin-left: 22px; }
+.split-looks { display: flex; flex-direction: column; gap: 2px; margin: 0 0 10px; }

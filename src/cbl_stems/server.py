@@ -92,12 +92,15 @@ class Strict(BaseModel):
 
 class JobRequest(Strict):
     slugs: list[str]
-    kind: str = "separate"      # or "analyse", "chords" (trained chord finders only), "lyrics", "notes" (stems = which ones)
+    kind: str = "separate"      # or "analyse", "chords" (trained chord finders only), "lyrics", "notes" (stems = which ones),
+                                # "split" (stems = the group: ["guitar"] or ["keys"])
     model_id: str | None = None
     language: str | None = None  # lyrics only
     device: str | None = None    # None = the device chosen in Settings
     stems: list[str] | None = None
     engine: str | None = None    # notes only: which note engine (note_engines.py; default: each stem's own)
+    run: str | None = None       # split only: which separation
+    look_for: list[str] | None = None   # split only: which instruments (split.py; default all)
 
 
 class FileRef(Strict):
@@ -139,6 +142,7 @@ class PitchRequest(Strict):
     semitones: int
     formant: bool = True
     skip: list[str] = []        # stems left at their own pitch (the drums, with "Drums keep pitch")
+    tracks: list[str] | None = None   # what the player plays (default: the separation's stems)
 
 
 class HfToken(Strict):
@@ -367,6 +371,19 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
             if req.engine not in note_engines.ENGINES:
                 raise HTTPException(400, f"Unknown note engine '{req.engine}'.")
             payload = {"engine": req.engine}
+        if req.kind == "split":
+            from . import split
+
+            try:
+                if not req.stems or len(req.stems) != 1 or not req.run or len(req.slugs) != 1:
+                    raise ValueError("Splitting needs one song, its separation and one group.")
+                split.models_for(req.stems[0], req.look_for)
+                library.run_info(req.slugs[0], req.run)
+            except KeyError as e:
+                raise _not_found(e)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+            payload = {"run": req.run, "look_for": req.look_for}
         for slug in req.slugs:
             if app.state.jobs.active_for(slug):
                 continue  # already queued or running
@@ -378,6 +395,13 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
             except ValueError as e:
                 raise HTTPException(400, str(e))
         return {"added": added}
+
+    @app.get("/api/split-models")
+    def split_models():
+        """The models that split a stem further: which are on this computer, and their size."""
+        from . import split
+
+        return {"installed": [m for m in split.MODELS if split.is_installed(m)], "size_mb": split.MODEL_MB}
 
     # --- models (the Models screen) -----------------------------------------
     from . import model_manager
@@ -631,11 +655,11 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
         run = next((r for r in summary["runs"] if r["name"] == summary["run"]), None)
         return {
             "available": nt.available(slug),
-            "pitched": nt.pitched_stems(run["stems"]) if run else [],
+            "pitched": nt.pitched_stems(library.every_track(run)) if run else [],
             "engines": nt.found_engines(slug),          # {stem: engines with notes}
             # {stem: engine shown}: the song's choice, else the stem's default, else Basic Pitch
             "chosen": {s: e for s in nt.found_engines(slug) if (e := nt.shown_engine(slug, s))},
-            "defaults": {s: ne.default_for(s) for s in (nt.pitched_stems(run["stems"]) if run else [])},
+            "defaults": {s: ne.default_for(s) for s in (nt.pitched_stems(library.every_track(run)) if run else [])},
             "catalogue": [{"id": e, "name": i["name"], "stems": i["stems"], "about": i["about"],
                            "size_mb": i["size_mb"], "ready": ne.ready(e)} for e, i in ne.ENGINES.items()],
         }
@@ -670,7 +694,7 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
         data = _score(slug, stem, simplify, transpose, metre)
         title = library.song_summary(library.song_dir(slug))["title"]
         suffix = f" ({transpose:+d} st)" if transpose else ""
-        name = export.safe_filename(f"{title} - {stem}{suffix}") + ".musicxml"
+        name = export.safe_filename(f"{title} - {library.spoken(stem)}{suffix}") + ".musicxml"
         return Response(data["musicxml"], media_type="application/vnd.recordare.musicxml+xml",
                         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_quote(name)}"})
 
@@ -694,10 +718,10 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
         bpm = (analysis.get("tempo") or {}).get("bpm")
         shift = data.get("start", 0.0)  # notes of an excerpt run are in excerpt time
         notes_song = [[n[0] + shift, n[1] + shift, n[2], n[3]] for n in data["notes"]]
-        midi = nt.to_midi(notes_song, bpm=bpm, transpose=transpose, name=f"{title} - {stem}",
+        midi = nt.to_midi(notes_song, bpm=bpm, transpose=transpose, name=f"{title} - {library.spoken(stem)}",
                           program=nt.GM_PROGRAMS.get(stem, 0))
         suffix = f" ({transpose:+d} st)" if transpose else ""
-        name = export.safe_filename(f"{title} - {stem}{suffix}") + ".mid"
+        name = export.safe_filename(f"{title} - {library.spoken(stem)}{suffix}") + ".mid"
         return Response(midi, media_type="audio/midi",
                         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_quote(name)}"})
 
@@ -798,10 +822,11 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
         if not -12 <= req.semitones <= 12 or req.semitones == 0:
             raise HTTPException(400, "Key change must be between -12 and +12 semitones (not 0).")
         try:
-            st = pitch_hq.status(slug, run, req.semitones, req.formant, req.skip)
+            st = pitch_hq.status(slug, run, req.semitones, req.formant, req.skip, req.tracks)
         except KeyError as e:
             raise _not_found(e)
-        want = {"run": run, "semitones": req.semitones, "formant": req.formant, "skip": sorted(req.skip)}
+        want = {"run": run, "semitones": req.semitones, "formant": req.formant, "skip": sorted(req.skip),
+                "tracks": req.tracks}
         jobs = app.state.jobs
         waiting = [j for j in jobs.snapshot_jobs() if j.kind == "pitch" and j.slug == slug and j.state in ("queued", "running")]
         same = next((j for j in waiting if j.payload == want), None)

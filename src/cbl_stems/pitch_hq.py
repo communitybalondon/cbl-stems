@@ -46,14 +46,17 @@ def render_dir(slug: str, run: str, semitones: int, formant: bool) -> Path:
     return library.song_dir(slug) / "pitched" / library._check_name(run) / tag(semitones, formant)
 
 
-def wanted_stems(slug: str, run: str, skip: list[str] | None) -> list[str]:
+def wanted_stems(slug: str, run: str, skip: list[str] | None, tracks: list[str] | None = None) -> list[str]:
+    """tracks: what the player plays (a split stem's parts in its place); default the run's stems."""
     info = library.run_info(slug, run)
-    return [s for s in info["stems"] if s not in (skip or [])]
+    have = library.every_track(info)
+    return [s for s in (tracks or info["stems"]) if s in have and s not in (skip or [])]
 
 
-def status(slug: str, run: str, semitones: int, formant: bool, skip: list[str] | None = None) -> dict:
+def status(slug: str, run: str, semitones: int, formant: bool, skip: list[str] | None = None,
+           tracks: list[str] | None = None) -> dict:
     folder = render_dir(slug, run, semitones, formant)
-    stems = wanted_stems(slug, run, skip)
+    stems = wanted_stems(slug, run, skip, tracks)
     ready = all((folder / f"{s}.flac").is_file() for s in stems)
     return {"ready": ready, "tag": tag(semitones, formant), "stems": stems}
 
@@ -85,7 +88,8 @@ def shift(audio: np.ndarray, sr: int, semitones: float, formant: bool = True,
     return y[:, :n]
 
 
-def render(slug: str, run: str, semitones: int, formant: bool, skip: list[str] | None = None, *,
+def render(slug: str, run: str, semitones: int, formant: bool, skip: list[str] | None = None,
+           tracks: list[str] | None = None, *,
            progress: Callable[[float], None] | None = None,
            should_cancel: Callable[[], bool] | None = None,
            log: Callable[[str], None] = print) -> Path:
@@ -95,7 +99,7 @@ def render(slug: str, run: str, semitones: int, formant: bool, skip: list[str] |
     info = library.run_info(slug, run)
     sr = int(info.get("sample_rate") or 44100)
     folder = render_dir(slug, run, semitones, formant)
-    stems = wanted_stems(slug, run, skip)
+    stems = wanted_stems(slug, run, skip, tracks)
     todo = [s for s in stems if not (folder / f"{s}.flac").is_file()]
     log(f"High-quality key change ({semitones:+d} semitones{', keep tone' if formant else ''}): "
         f"{', '.join(todo) or 'already done'}")

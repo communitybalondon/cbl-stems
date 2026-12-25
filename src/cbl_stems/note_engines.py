@@ -29,7 +29,7 @@ from typing import Callable
 
 import numpy as np
 
-from . import downloads, paths
+from . import downloads, library, paths
 
 ALL = None  # an engine for every pitched stem
 
@@ -70,7 +70,7 @@ STEM_DEFAULTS = {"piano": "muscriptor-medium", "guitar": "muscriptor-medium",
 
 
 def default_for(stem: str) -> str:
-    return STEM_DEFAULTS.get(stem, DEFAULT)
+    return STEM_DEFAULTS.get(library.kind_of(stem), DEFAULT)
 
 # MuScriptor's instrument groups per stem (None: let it decide).
 MUSCRIPTOR_INSTRUMENTS: dict[str, list[str] | None] = {
@@ -79,6 +79,10 @@ MUSCRIPTOR_INSTRUMENTS: dict[str, list[str] | None] = {
     "guitar": ["acoustic_guitar", "clean_electric_guitar", "distorted_electric_guitar"],
     "vocals": ["voice"],
     "other": None,
+    "electric-guitar": ["clean_electric_guitar", "distorted_electric_guitar"],
+    "acoustic-guitar": ["acoustic_guitar"],
+    "keys-piano": ["acoustic_piano"],
+    "keys-electric-piano": ["electric_piano"],
 }
 # The exact weight files (from the owner's Hugging Face downloads, 21 Dec 2026), so a copy shared in
 # the church (Models > Note engines > Add from a file) is checked before it's used.
@@ -110,7 +114,8 @@ TRANSKUN_WEIGHTS_SHA = "50a80010effc2a59ffcd068a95cd2b29bd7f23a27a3515bc3ccd209c
 
 
 def for_stem(stem: str) -> list[str]:
-    return [e for e, info in ENGINES.items() if info["stems"] is ALL or stem in info["stems"]]
+    kind = library.kind_of(stem)   # (an electric piano split from the keys counts as a piano)
+    return [e for e, info in ENGINES.items() if info["stems"] is ALL or kind in info["stems"]]
 
 
 def weights_dir() -> Path:
