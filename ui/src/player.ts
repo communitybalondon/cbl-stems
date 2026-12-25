@@ -36,6 +36,7 @@ export type Loop = { start: number; end: number };
 
 const START_DELAY = 0.05;
 const FORMANT_BASE_HZ = 120; // keep tone: rough fundamental for the formant analysis (0 = track it) // seconds: lets everything be scheduled before the start time
+const MP3_LEAD = 1105; // samples: LAME's delay (576) + the decoder's (529)
 const CLICK_AHEAD = 0.15; // seconds of clicks scheduled in advance
 
 export class Player {
@@ -97,8 +98,9 @@ export class Player {
   }
 
   // --- loading ------------------------------------------------------------------------
-  /** Download and decode one stem. Tries FLAC first, then WAV (for browsers that can't decode FLAC). */
-  async load(stem: string, urls: string[], signal: AbortSignal): Promise<void> {
+  /** Download and decode one stem. Tries FLAC first, then WAV (for browsers that can't decode FLAC).
+   *  seconds: for MP3s (the web version), how long the audio really is. */
+  async load(stem: string, urls: string[], signal: AbortSignal, seconds?: number): Promise<void> {
     let lastError: unknown = null;
     for (const url of urls) {
       try {
@@ -106,7 +108,7 @@ export class Player {
         if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
         const data = await res.arrayBuffer();
         const buffer = await this.ctx.decodeAudioData(data);
-        this.add(stem, buffer);
+        this.add(stem, seconds ? this.withoutPadding(buffer, seconds) : buffer);
         return;
       } catch (e) {
         if (signal.aborted) throw e;
@@ -114,6 +116,18 @@ export class Player {
       }
     }
     throw new Error(`Couldn't load ${stem}: ${lastError}`);
+  }
+
+  /** MP3 encoding puts about 25 ms of silence before the audio and some after it. Most browsers take
+   *  it off (then the length is right); one that doesn't leaves whole 1152-sample frames. Either way
+   *  the result starts with the song and has its length, so beats, notes and stems line up. */
+  private withoutPadding(b: AudioBuffer, seconds: number): AudioBuffer {
+    const want = Math.round(seconds * b.sampleRate);
+    if (b.length === want) return b;
+    const lead = b.length > want + MP3_LEAD && b.length % 1152 === 0 ? MP3_LEAD : 0;
+    const out = this.ctx.createBuffer(b.numberOfChannels, want, b.sampleRate);
+    for (let c = 0; c < b.numberOfChannels; c++) out.copyToChannel(b.getChannelData(c).subarray(lead, lead + want), c);
+    return out;
   }
 
   /** Use audio that's already decoded (e.g. switching back to a separation played a moment ago). */

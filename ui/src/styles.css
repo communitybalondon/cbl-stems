@@ -268,6 +268,11 @@ input.rename { width: 100%; max-width: 360px; }
 .check-line { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .buttons.left { justify-content: flex-start; margin-top: 8px; }
+details.web-package { margin-top: 18px; border-top: 1px solid var(--l); padding-top: 12px; }
+.web-package h3 { font-size: 14px; margin: 12px 0 0; }
+.web-package ul { margin: 6px 0; padding-left: 18px; display: grid; gap: 4px; }
+.web-done code { display: block; overflow-wrap: anywhere; padding: 5px 7px; }
+.web-done li code { display: inline; padding: 1px 5px; }
 ul.files { margin: 6px 0; padding-left: 20px; font-size: 13px; }
 .split-looks { display: flex; flex-direction: column; gap: 2px; margin: 0 0 10px; }
 

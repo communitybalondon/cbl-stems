@@ -93,7 +93,7 @@ def check_lock() -> None:
             + (f" (no longer needed: {', '.join(sorted(extra))})" if extra else "")
             + ".\nRun the app once (`uv run cbl-stems app`) or `uv lock`, commit uv.lock, then build again."
         )
-    if not (ROOT / "src" / "cbl_stems" / "web" / "index.html").is_file():
+    if not all((ROOT / "src" / "cbl_stems" / d / "index.html").is_file() for d in ("web", "web_player")):
         raise SystemExit("The browser app isn't built: cd ui && npm install && npm run build")
 
 

@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 from fastapi import FastAPI, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
@@ -175,6 +175,14 @@ class ExportRequest(Strict):
     end: float | None = None
     semitones: float = 0       # key change
     speed: float = 1.0         # speed change, pitch kept
+
+
+class WebExportRequest(Strict):
+    run: str
+    mixer: dict | None = None   # only which stems are shown split
+    transpose: int = 0          # the key the song opens in on the website
+    capo: int = 0
+    metre: str | None = None
 
 
 class LyricsRequest(Strict):
@@ -947,6 +955,47 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
         else:
             subprocess.Popen(["xdg-open", str(path.parent)])
         return {"ok": True}
+
+    # --- the web version (web_export.py) ---
+    @app.post("/api/songs/{slug}/web/check")
+    def web_check(slug: str, req: WebExportRequest):
+        """What the package would hold."""
+        from . import web_export
+
+        try:
+            return web_export.check(slug, req.run, req.mixer)
+        except KeyError as e:
+            raise _not_found(e)
+
+    @app.post("/api/songs/{slug}/web")
+    def web_package(slug: str, req: WebExportRequest):
+        if app.state.jobs.active_for(slug):
+            raise HTTPException(409, "Something else is still being done with this song. Try again when it's finished.")
+        try:
+            library.run_info(slug, req.run)
+            return {"job": app.state.jobs.submit(slug, None, kind="web", payload=req.model_dump()).id}
+        except KeyError as e:
+            raise _not_found(e)
+
+    @app.post("/api/web/reveal")
+    def web_reveal():
+        """Show the website's folder in Finder / Explorer."""
+        from . import web_export
+
+        path = web_export.web_dir()
+        if not path.is_dir():
+            raise HTTPException(404, "Nothing has been exported for the web yet.")
+        opener = {"darwin": "open", "win32": "explorer"}.get(sys.platform, "xdg-open")
+        subprocess.Popen([opener, str(path)])
+        return {"ok": True}
+
+    @app.get("/web-preview")
+    def web_preview_start():
+        return RedirectResponse("/web-preview/")
+
+    from . import web_export
+
+    app.mount("/web-preview", StaticFiles(directory=web_export.web_dir(), html=True, check_dir=False), name="web-preview")
 
     # --- the browser app ----------------------------------------------------
     if (WEB_DIR / "index.html").is_file():

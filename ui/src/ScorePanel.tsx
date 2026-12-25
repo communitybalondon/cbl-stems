@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { stemColour, type Job } from "./api";
+import { FileLink, request } from "./request";
 import { useTheme } from "./theme";
 import { kindOf, shortName } from "./tracks";
 
@@ -128,7 +129,7 @@ export default function ScorePanel({ open, slug, jobs, stems, position, offset, 
     setError("");
     const q = new URLSearchParams({ simplify: String(simplify), transpose: String(transpose) });
     if (metre) q.set("metre", metre);
-    fetch(`/api/songs/${encodeURIComponent(slug)}/score/${encodeURIComponent(stem)}?${q}`)
+    request(`/api/songs/${encodeURIComponent(slug)}/score/${encodeURIComponent(stem)}?${q}`)
       .then(async (r) => {
         if (!r.ok) throw new Error((await r.json()).detail ?? r.statusText);
         return r.json();
@@ -176,7 +177,7 @@ export default function ScorePanel({ open, slug, jobs, stems, position, offset, 
       if (cancelled || !host.current) return;
       if (!apiRef.current) {
         apiRef.current = new alphaTab.AlphaTabApi(host.current, {
-          core: { fontDirectory: "/alphatab/font/", useWorkers: false, engine: "svg" },
+          core: { fontDirectory: new URL("alphatab/font/", document.baseURI.split("#")[0]).href, useWorkers: false, engine: "svg" },
           display: { layoutMode: alphaTab.LayoutMode.Page, scale, barsPerRow: bars },
           notation: { elements: { guitarTuning: false } },
           player: { playerMode: alphaTab.PlayerMode.Disabled },
@@ -337,13 +338,12 @@ export default function ScorePanel({ open, slug, jobs, stems, position, offset, 
           </button>
         </span>
         {data ? (
-          <a
-            className="button"
-            href={`/api/songs/${encodeURIComponent(slug)}/score/${encodeURIComponent(stem)}.musicxml?${q}`}
+          <FileLink
+            url={`/api/songs/${encodeURIComponent(slug)}/score/${encodeURIComponent(stem)}.musicxml?${q}`}
             title="Open it in MuseScore (free) to fix details"
           >
             MusicXML
-          </a>
+          </FileLink>
         ) : (
           <button disabled>MusicXML</button>
         )}

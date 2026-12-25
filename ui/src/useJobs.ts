@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Job } from "./api";
+import { WEB } from "./request";
 
 /** This page's id: the engine uses it to know which window is the active one. */
 export const PAGE_ID =
@@ -18,6 +19,7 @@ export function useJobs(): { jobs: Job[]; connected: boolean; active: boolean } 
   const [connected, setConnected] = useState(true);
   const [active, setActive] = useState(true);
   useEffect(() => {
+    if (WEB) return; // nothing to wait for
     const es = new EventSource(`/api/events?page=${encodeURIComponent(PAGE_ID)}`);
     es.onmessage = (e) => {
       setJobs(JSON.parse(e.data));

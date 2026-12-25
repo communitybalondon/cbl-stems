@@ -22,6 +22,7 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 - **Piano roll is for viewing / learning only.** No editing notes in the audio (RipX's "audio editing") — out of scope. MIDI export of the detected notes is a nice-to-have.
 - **Tempo:** detect a **beat grid with downbeats** (handles drifting/live tempo). BPM is shown as a summary, and loops/selection snap to beats/bars.
 - **Practice features are in v1:** variable playback speed without pitch change, A–B loop, mute/solo.
+- **Web version (owner, 25 Dec 2026):** read and play only, for team laptops that can't separate; static files on the church's own hosting, no accounts; only the owner uploads, only packages exported from the app; stems as 128 kbps MP3. Phones are rare, so the player loads whole stems.
 - **Not in scope:** any link to the song database / Supabase.
 - **Code lives on the church GitHub account** (`communitybalondon/cbl-stems`).
 
@@ -37,7 +38,7 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 - **UI:** Vite + React + TypeScript (same as CBL Loops). HTML Canvas for waveforms and the piano roll. Web Audio API for playback.
 - **Time-stretch for practice speed:** Signalsmith Stretch (MIT, npm `signalsmith-stretch`, runs in an AudioWorklet). One node with 2 channels per stem. The same library can do pitch-shift later for key change.
 
-## Code map (0.12.1)
+## Code map (0.13.0)
 ```
 src/cbl_stems/
   cli.py          command line: app, info, models, download, separate, analyse, notes, add-model, set-default,
@@ -47,6 +48,8 @@ src/cbl_stems/
   jobs.py         job queue: separations/analysis one at a time in one thread, model downloads/adds in a second
                   (progress, ETA, cancel)
   export.py       stem/mix export (same mixing maths as the browser player)
+  web_export.py   Export for web: a song as a folder of MP3s and JSON, plus the website around it (songs folder/web/)
+  web_player/     the BUILT web version (committed; same source as web/, `vite build --mode web`)
   analysis.py     analysis.json: beat grid, BPM, time signature, key, chords (runs after each separation)
   beats.py        Beat This! wrapper: our own log-mel (no torchaudio), chunked inference, grid clean-up (DP + bar Viterbi)
   beat_this/      Beat This! model + post-processing, copied (MIT, commit b95c8ab); stable, so not a submodule
@@ -106,6 +109,9 @@ ui/                    browser app source (Vite + React + TS); `npm run build` w
                        cssColour("--lane") for canvases; stem colours per theme are in api.ts
   src/SongView.tsx     a song: header with the four tabs, the open tab, Practice panel, Transport. The player, zoom and
                        keyboard live in Mixdesk; TabView keeps opened tabs in place, hidden and not re-rendered
+  src/web.ts           the web version's "engine": answers the same /api addresses from the exported files (localStorage
+                       for what people change); request.tsx has WEB (true in that build), request() and FileLink.
+                       New /api reads used by the song page need an answer in web.ts too; hide editing with WEB
   src/Header.tsx (every page), TimeBar.tsx (grid + zoom, for Stems and Piano roll), Transport.tsx (play, clock, whole-song
   overview, key/tempo/time), Practice.tsx (speed, key, loop, click), Icons.tsx,
   src/Library.tsx, SeparateDialog.tsx, Ruler.tsx (bars + loop, chords), Waveform.tsx (also the grid lines), ExportDialog.tsx,
@@ -228,6 +234,8 @@ On first start: the songs folder, download a model (BS-RoFormer SW or HTDemucs 6
   - Split further lives on the track itself (Split / Join, as built in 0.11.0); the parts are indented sub-tracks. Piano and Other split together into one Keys group.
   - Zoom across and zoom up/down (buttons and slider) on both Stems and Piano roll; grid over the stems: Off, Bars, Beats.
   - Practice panel: speed buttons snap to 90, 75, 50, 25 % (and back up); the word and number change colour when speed or key is not the original; the key shows the original in brackets; a gear holds Keep tone, Drums keep their pitch, High quality; one-click resets.
+
+- **M12, web version** (owner, 25 Dec 2026): *(Built 25 Dec 2026 as 0.13.0; see NOTES.md.)* Export > Advanced > Export for web. Ideas for later: setlists per Saturday, uploading straight from the app, saving songs for use offline.
 
 ### Future (not planned yet)
 - **Better chords:** *0.8.x: four finders chosen per song (Original = default, Original + notes, Jiang, BTC); analysis.json keeps them all under `chord_sets`. The owner found Original best on his Mac songs, Jiang best on Life is a Highway, and Jiang and BTC both better than Original on Come and Let Us Adore Him (25 Dec 2026; he keeps Original as the default). 0.8.3 added the piano-roll chord inspector.* Next: chord corrections in the app (they double as test answers).

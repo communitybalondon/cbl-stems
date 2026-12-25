@@ -1,3 +1,4 @@
+import { request } from "./request";
 import { currentTheme } from "./theme";
 // Talking to the local engine (src/cbl_stems/server.py).
 
@@ -202,7 +203,7 @@ export type Job = {
   slug: string;
   title: string;
   model_id: string | null;
-  kind: "separate" | "analyse" | "chords" | "pitch" | "lyrics" | "notes" | "split" | "download" | "add_model";
+  kind: "separate" | "analyse" | "chords" | "pitch" | "lyrics" | "notes" | "split" | "web" | "download" | "add_model";
   device: string;
   stems: string[] | null;
   state: "queued" | "running" | "done" | "failed" | "cancelled";
@@ -216,10 +217,13 @@ export type Job = {
   finished_at: number | null;
 };
 
+/** What a web package of a song would hold (web_export.check). */
+export type WebCheck = { tracks: string[]; notes: string[]; no_notes: string[]; analysed: boolean; lyrics: boolean; folder: string; name: string }; // name: its folder on the website
+
 export type ExportResult = { folder: string; files: string[]; download: string; gain_db: number; note: string };
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await fetch(url, {
+  const res = await request(url, {
     method,
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -309,6 +313,10 @@ export const api = {
     call<{ needs_transcription: boolean }>("POST", `/api/songs/${enc(slug)}/lyrics`, { text }),
   cancelJob: (id: number) => call<{ cancelled: boolean }>("DELETE", `/api/jobs/${id}`),
   export: (slug: string, body: object) => call<ExportResult>("POST", `/api/songs/${enc(slug)}/export`, body),
+  webCheck: (slug: string, run: string, mixer: Mixer) => call<WebCheck>("POST", `/api/songs/${enc(slug)}/web/check`, { run, mixer }),
+  webExport: (slug: string, body: { run: string; mixer: Mixer; transpose: number; capo: number; metre: string | null }) =>
+    call<{ job: number }>("POST", `/api/songs/${enc(slug)}/web`, body),
+  webReveal: () => call<{ ok: boolean }>("POST", "/api/web/reveal"),
   reveal: (slug: string, file: string) => call<{ ok: boolean }>("POST", `/api/songs/${enc(slug)}/reveal`, { file }),
   stemUrl: (slug: string, run: string, stem: string, ext: "flac" | "wav" = "flac") =>
     `/api/songs/${enc(slug)}/runs/${enc(run)}/${enc(stem)}.${ext}`,

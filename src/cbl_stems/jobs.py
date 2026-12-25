@@ -35,7 +35,7 @@ class Job:
     slug: str
     title: str
     model_id: str | None
-    kind: str = "separate"               # "separate", "analyse", "chords", "pitch", "lyrics", "notes", "split", "download" or "add_model"
+    kind: str = "separate"               # "separate", "analyse", "chords", "pitch", "lyrics", "notes", "split", "web", "download" or "add_model"
     language: str | None = None          # lyrics: "pt", "en"... (None = detect)
     device: str = "auto"
     stems: list[str] | None = None       # stems to keep (None = all); split: the group, e.g. ["keys"]
@@ -91,6 +91,11 @@ def real_work(job: Job, progress, should_cancel, log) -> str:
         mixer = dict(library.read_project(library.song_dir(job.slug)).get("mixer") or {"master_db": 0, "stems": {}})
         mixer["split"] = sorted({*(mixer.get("split") or []), group})
         library.update_project(job.slug, {"mixer": mixer})
+        return ""
+    if job.kind == "web":
+        from . import web_export
+
+        web_export.export_web(job.slug, **(job.payload or {}), progress=progress, should_cancel=should_cancel, log=log)
         return ""
     if job.kind == "chords":
         from . import analysis
@@ -174,7 +179,7 @@ class JobManager:
     # --- used by the web server ---------------------------------------------
     def submit(self, slug: str, model_id: str | None, device: str = "auto", stems: list[str] | None = None,
                kind: str = "separate", language: str | None = None, payload: dict | None = None) -> Job:
-        if kind not in ("separate", "analyse", "chords", "pitch", "lyrics", "notes", "split"):
+        if kind not in ("separate", "analyse", "chords", "pitch", "lyrics", "notes", "split", "web"):
             raise ValueError(f"Unknown job kind '{kind}'")
         folder = library.song_dir(slug)  # raises if the song doesn't exist
         title = library.song_summary(folder)["title"]
@@ -294,6 +299,10 @@ class JobManager:
                 with self._lock:
                     if job.kind in MODEL_KINDS:
                         job.message = text.strip()
+                        self._changed()
+                        return
+                    if job.kind == "web":
+                        job.message = text
                         self._changed()
                         return
                     if text.startswith("Device: "):

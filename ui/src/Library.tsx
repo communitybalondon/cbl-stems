@@ -4,6 +4,7 @@ import { semitoneLabel, transposeKey } from "./music";
 import SeparateDialog, { JobProgress } from "./SeparateDialog";
 import { activeJob } from "./useJobs";
 import Header from "./Header";
+import { WEB } from "./request";
 import { UpdateBanner, useUpdates, VersionButton } from "./Updates";
 
 const ACCEPT = ".wav,.flac,.mp3,.m4a,.aac,.aif,.aiff,.ogg,.opus,.wma,.mp4,.mov,.m4v,.mkv,.webm,.avi";
@@ -106,6 +107,7 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
       <div
       className="page-body library"
       onDragOver={(e) => {
+        if (WEB) return;
         e.preventDefault();
         setDragging(true);
       }}
@@ -113,6 +115,7 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
         if (e.currentTarget === e.target) setDragging(false);
       }}
       onDrop={(e) => {
+        if (WEB) return;
         e.preventDefault();
         setDragging(false);
         void importFiles(Array.from(e.dataTransfer.files));
@@ -120,7 +123,7 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
     >
       <UpdateBanner status={updates.status} setStatus={updates.setStatus} jobs={jobs} />
 
-      <section className="dropzone" onClick={() => fileInput.current?.click()}>
+      {!WEB && <section className="dropzone" onClick={() => fileInput.current?.click()}>
         <strong>Drop songs here</strong> or click to choose files
         <div className="muted small-text">WAV, FLAC, MP3, M4A, or a video file (its audio is used)</div>
         <input
@@ -134,7 +137,7 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
             e.target.value = "";
           }}
         />
-      </section>
+      </section>}
 
       {uploads.map((u, i) => (
         <div key={i} className={`job ${u.error ? "job-failed" : ""}`}>
@@ -161,7 +164,7 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
       )}
 
       {error && <div className="banner error">{error}</div>}
-      {songs && songs.length === 0 && <p className="empty">The library is empty. Import a song to start.</p>}
+      {songs && songs.length === 0 && <p className="empty">{WEB ? "There are no songs here yet." : "The library is empty. Import a song to start."}</p>}
       {songs && songs.length > 0 && (
         <div className="search-row">
           <input
@@ -198,7 +201,7 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
               const run = s.runs.find((r) => r.name === s.run);
               let status: ReactNode = <span className="muted">Not separated yet</span>;
               if (run) status = <span>{run.stems.length} stems{run.excerpt ? " (excerpt)" : ""}</span>;
-              const verb = job ? { analyse: "Analysing", chords: "Finding chords", pitch: "Preparing high-quality key", lyrics: "Finding lyrics", notes: "Finding notes", separate: "Separating", split: "Splitting", download: "Downloading", add_model: "Adding" }[job.kind] : "";
+              const verb = job ? { analyse: "Analysing", chords: "Finding chords", pitch: "Preparing high-quality key", lyrics: "Finding lyrics", notes: "Finding notes", separate: "Separating", split: "Splitting", web: "Making the web package", download: "Downloading", add_model: "Adding" }[job.kind] : "";
               if (job?.state === "queued") status = <span className="accent">{job.kind === "separate" ? (job.message.startsWith("Waiting for the model") ? "Waiting for the model to download" : "Queued") : `${verb}: queued`}</span>;
               if (job?.state === "running")
                 status = (
@@ -227,14 +230,14 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
                     ) : (
                       <>
                         {run ? <a href={`#/song/${encodeURIComponent(s.slug)}`}>{s.title}</a> : s.title}
-                        <button
+                        {!WEB && <button
                           className="icon-btn rename-btn"
                           title="Rename"
                           aria-label={`Rename ${s.title}`}
                           onClick={() => setRenaming({ slug: s.slug, title: s.title })}
                         >
                           ✎
-                        </button>
+                        </button>}
                       </>
                     )}
                     {hit?.line && <div className="hit-line">“{hit.line}”</div>}
@@ -265,17 +268,17 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
                         Open
                       </a>
                     )}
-                    {run && !a && (
+                    {run && !a && !WEB && (
                       <button className="small" disabled={!!job} onClick={() => api.analyse([s.slug])} title="Find BPM, key and chords">
                         Analyse
                       </button>
                     )}
-                    <button className="small" disabled={!!job} onClick={() => setSeparating([{ slug: s.slug, title: s.title }])}>
+                    {!WEB && <button className="small" disabled={!!job} onClick={() => setSeparating([{ slug: s.slug, title: s.title }])}>
                       {run ? "Separate again" : "Separate"}
-                    </button>
-                    <button className="small ghost" disabled={!!job} onClick={() => remove(s)} title="Move to data/trash">
+                    </button>}
+                    {!WEB && <button className="small ghost" disabled={!!job} onClick={() => remove(s)} title="Move to data/trash">
                       Remove
-                    </button>
+                    </button>}
                   </td>
                 </tr>
               );
@@ -284,7 +287,7 @@ export default function Library({ info, jobs }: { info: EngineInfo | null; jobs:
         </table>
       )}
 
-      {info && (
+      {info && !WEB && (
         <p className="footer muted small-text">
           Library folder: {info.library}
           {autoDevice && `. Separating on ${autoDevice.name}.`}

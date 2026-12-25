@@ -4,6 +4,11 @@ What each version brings, in a few lines: the app shows the section for the vers
 next to its Update button. packaging/build.py copies the section into dist/ and refuses to
 build without one. Newest first.
 
+## 0.13.0
+
+- Export for web: in Export, open Advanced to turn a song into a small folder (about 6 MB per stem for a six-minute song) for the web version. Put it on a website and the team can play, slow down, change key, and see the notes, scores and chords in a browser, with nothing to install.
+- "Try it here" opens the web version on this computer first.
+
 ## 0.12.1
 
 - Piano roll: press Zoom window, next to Fit, and draw a box to zoom into it.

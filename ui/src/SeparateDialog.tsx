@@ -165,10 +165,10 @@ export function JobProgress({ job, showTitle = true }: { job: Job; showTitle?: b
   const pct = Math.round(job.progress * 100);
   const running = job.state === "running";
   const what = {
-    analyse: "Analysing", chords: "Finding chords", pitch: "Preparing high-quality key", lyrics: "Finding lyrics", notes: "Finding notes", separate: "Separating", split: "Splitting",
+    analyse: "Analysing", chords: "Finding chords", pitch: "Preparing high-quality key", lyrics: "Finding lyrics", notes: "Finding notes", separate: "Separating", split: "Splitting", web: "Making the web package",
     download: "Downloading", add_model: "Adding",
   }[job.kind];
-  const timed = job.kind === "separate" || job.kind === "split" || job.kind === "download"; // long enough for a time-left estimate
+  const timed = job.kind === "separate" || job.kind === "split" || job.kind === "web" || job.kind === "download"; // long enough for a time-left estimate
   let status = job.message;
   if (job.state === "queued")
     status = job.message.startsWith("Waiting for the model")
@@ -183,7 +183,7 @@ export function JobProgress({ job, showTitle = true }: { job: Job; showTitle?: b
   }
   if (job.state === "done")
     status = `${{
-      analyse: "Analysed", chords: "Chords found", pitch: "High-quality key ready", lyrics: "Lyrics found", notes: "Notes found", separate: "Separated", split: "Split",
+      analyse: "Analysed", chords: "Chords found", pitch: "High-quality key ready", lyrics: "Lyrics found", notes: "Notes found", separate: "Separated", split: "Split", web: "Web package made",
       download: "Downloaded", add_model: "Added",
     }[job.kind]} in ${formatDuration(job.elapsed_seconds)}`;
   return (

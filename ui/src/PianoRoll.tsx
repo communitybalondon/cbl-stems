@@ -12,6 +12,7 @@ import {
 import { stemColour, formatTime, type ChordSegment, type Job } from "./api";
 import { fullName, kindOf, shortName } from "./tracks";
 import { chordFromNotes, usesFlats, type NamedChord } from "./music";
+import { FileLink, request, WEB } from "./request";
 import { cssColour, useTheme } from "./theme";
 import TimeBar, { type Zoom } from "./TimeBar";
 import { drawGrid, useSize, type Grid as LineGrid, type GridLines, type View } from "./Waveform";
@@ -116,7 +117,7 @@ export default function PianoRoll(props: Props) {
   const [inspect, setInspect] = useState<{ start: number; end: number; label: string | null } | null>(null);
 
   const load = useCallback(() => {
-    fetch(`/api/songs/${encodeURIComponent(slug)}/notes`)
+    request(`/api/songs/${encodeURIComponent(slug)}/notes`)
       .then((r) => r.json())
       .then((d: NotesMeta) => {
         setFound(d.available);
@@ -167,7 +168,7 @@ export default function PianoRoll(props: Props) {
     for (const [stem, engine] of wanted) {
       const key = `${stem}|${engine}`;
       if (files[key]) continue;
-      fetch(`/api/songs/${encodeURIComponent(slug)}/notes/${encodeURIComponent(stem)}?engine=${encodeURIComponent(engine)}`)
+      request(`/api/songs/${encodeURIComponent(slug)}/notes/${encodeURIComponent(stem)}?engine=${encodeURIComponent(engine)}`)
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${stem}: ${r.status}`))))
         .then((d: NoteFile) => setFiles((f) => ({ ...f, [key]: d })))
         .catch((e) => setError(String(e)));
@@ -177,7 +178,7 @@ export default function PianoRoll(props: Props) {
 
   async function findNotes(which: string[] | null, engine?: string) {
     setError("");
-    const r = await fetch("/api/jobs", {
+    const r = await request("/api/jobs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ slugs: [slug], kind: "notes", stems: which, engine: engine ?? null }),
@@ -203,7 +204,7 @@ export default function PianoRoll(props: Props) {
     if (current && current !== engine) setPrevious((p) => ({ ...p, [stem]: current }));
     if (compareWith === engine) setCompareWith(current);
     setMeta((m) => (m ? { ...m, chosen: { ...m.chosen, [stem]: engine } } : m));
-    const r = await fetch(`/api/songs/${encodeURIComponent(slug)}/notes/${encodeURIComponent(stem)}/engine`, {
+    const r = await request(`/api/songs/${encodeURIComponent(slug)}/notes/${encodeURIComponent(stem)}/engine`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ engine }),
@@ -667,6 +668,8 @@ export default function PianoRoll(props: Props) {
         ))}
         </div>
         <div className="set right">
+        {!WEB && (
+          <>
         <label title="How these notes are found (kept for this song; MIDI, scores and the 'Original + notes' chords use it too)">
           Notes from
           <select value={engineShown} disabled={!primary || !meta || !!job} onChange={(e) => primary && void pickEngine(primary, e.target.value)}>
@@ -702,6 +705,8 @@ export default function PianoRoll(props: Props) {
             Find again
           </button>
         )}
+          </>
+        )}
         <button
           className={hear ? "on" : ""}
           aria-pressed={hear}
@@ -711,6 +716,7 @@ export default function PianoRoll(props: Props) {
         >
           Hear notes
         </button>
+        {!WEB && (
         <select
           value={compare ?? ""}
           disabled={!others.length}
@@ -725,17 +731,17 @@ export default function PianoRoll(props: Props) {
             </option>
           ))}
         </select>
+        )}
         {chosen
           .filter((s) => available.includes(s))
           .map((s) => (
-            <a
+            <FileLink
               key={s}
-              className="button"
-              href={`/api/songs/${encodeURIComponent(slug)}/notes/${encodeURIComponent(s)}.mid?transpose=${transpose}&engine=${encodeURIComponent(engineOf(s) ?? "basic_pitch")}`}
+              url={`/api/songs/${encodeURIComponent(slug)}/notes/${encodeURIComponent(s)}.mid?transpose=${transpose}&engine=${encodeURIComponent(engineOf(s) ?? "basic_pitch")}`}
               title={`MIDI file of the ${fullName(s)} notes${transpose ? ", in the changed key" : ""}`}
             >
               MIDI{chosen.length > 1 ? ` ${fullName(s)}` : ""}
-            </a>
+            </FileLink>
           ))}
         </div>
       </div>
@@ -807,11 +813,13 @@ export default function PianoRoll(props: Props) {
           <div className="roll-over">
             <div className="centre">
               <p>
-                {job
+                {WEB
+                  ? `This song came without notes for the ${fullName(primary)}.`
+                  : job
                   ? "Finding the notes…"
                   : `The ${fullName(primary)} notes aren't found yet. It takes from a few seconds to a few minutes, depending on what finds them.`}
               </p>
-              {!job && (
+              {!job && !WEB && (
                 <div className="row">
                   <button className="primary" onClick={() => void findNotes([primary])}>
                     Find the {fullName(primary)} notes

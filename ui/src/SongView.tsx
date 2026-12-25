@@ -33,6 +33,8 @@ import ScorePanel, { hasScore } from "./ScorePanel";
 import { useSaved } from "./panels";
 import Header from "./Header";
 import { RollIcon, ScoreIcon } from "./Icons";
+import { WEB } from "./request";
+import { webAudio } from "./web";
 import Practice, { MAX_SPEED, MIN_SPEED } from "./Practice";
 import TimeBar, { type Zoom } from "./TimeBar";
 import Transport, { Overview } from "./Transport";
@@ -203,12 +205,12 @@ export default function SongView({ slug, info, jobs }: Props) {
           </nav>
         }
         actions={
-          <button disabled={!song || !!job} onClick={() => setSeparateOpen(true)}>
+          !WEB && <button disabled={!song || !!job} onClick={() => setSeparateOpen(true)}>
             {song && !song.runs.length ? "Separate" : "Separate again"}
           </button>
         }
         more={
-          <button disabled={!run} onClick={() => setExportOpen(true)} title="Save the mix or the stems (E key)">
+          !WEB && <button disabled={!run} onClick={() => setExportOpen(true)} title="Save the mix or the stems (E key)">
             Export
           </button>
         }
@@ -242,7 +244,7 @@ export default function SongView({ slug, info, jobs }: Props) {
         <div className="centre">
           {error ? (
             <p className="error-text">{error}</p>
-          ) : song && !job ? (
+          ) : song && !job && !WEB ? (
             <>
               <p>This song hasn't been separated yet.</p>
               <button className="primary" onClick={() => setSeparateOpen(true)}>
@@ -267,6 +269,9 @@ export default function SongView({ slug, info, jobs }: Props) {
           loop={practice.loop}
           transpose={practice.transpose}
           speed={practice.speed}
+          capo={practice.capo}
+          metre={practice.metre}
+          jobs={jobs}
           onClose={() => setExportOpen(false)}
         />
       )}
@@ -317,6 +322,7 @@ const FAILED: Partial<Record<Job["kind"], string>> = {
   notes: "Finding the notes didn't work",
   lyrics: "Finding the lyrics didn't work",
   pitch: "Preparing the high-quality key didn't work",
+  web: "Making the web package didn't work",
 };
 
 /** One tab's page. Tabs already opened stay in place, hidden and asleep, so coming back is instant. */
@@ -514,7 +520,9 @@ function Mixdesk({
       const kept = decoded.get(`${runKey}|${stem}@${version}`);
       const ready = kept
         ? Promise.resolve().then(() => player.addDecoded(stem, kept.buffer))
-        : player.load(stem, urls, abort.signal);
+        : WEB
+          ? webAudio(slug, stem).then((a) => player.load(stem, [a.url], abort.signal, a.samples / (run.sample_rate || 44100)))
+          : player.load(stem, urls, abort.signal);
       ready
         .then(() => {
           if (abort.signal.aborted) return;
@@ -881,7 +889,7 @@ function Mixdesk({
       } else if ((e.code === "ArrowLeft" || e.code === "ArrowRight") && t.tagName !== "INPUT" && p) {
         e.preventDefault();
         seek(p.position + (e.code === "ArrowLeft" ? -5 : 5));
-      } else if (key === "e") onExport();
+      } else if (key === "e" && !WEB) onExport();
       else if (key === "l") setPractice((s) => ({ ...s, loop_on: !s.loop_on && !!s.loop }));
       else if (key === "a") setLoopPoint("start");
       else if (key === "b") setLoopPoint("end");
@@ -1010,7 +1018,7 @@ function Mixdesk({
       <div className="time-row chords">
         <div className="side">
           <strong>Chords</strong>
-          {analysis && !onChord && (
+          {!WEB && analysis && !onChord && (
             <ChordsFrom analysis={analysis} slug={slug} busy={findingChords} canRun={canAnalyse && !analysing} onChanged={onAnalysisChanged} />
           )}
         </div>
@@ -1032,10 +1040,10 @@ function Mixdesk({
                 "Finding the beats, key and chords…"
               ) : (
                 <>
-                  Beats, key and chords aren't found yet.
-                  <button className="small" disabled={!canAnalyse} onClick={() => api.analyse([slug])}>
+                  {WEB ? "This song came without beats, key and chords." : "Beats, key and chords aren't found yet."}
+                  {!WEB && <button className="small" disabled={!canAnalyse} onClick={() => api.analyse([slug])}>
                     Find them
-                  </button>
+                  </button>}
                 </>
               )}
             </div>
@@ -1048,7 +1056,7 @@ function Mixdesk({
   const needsAnalysis = (what: string) => (
     <div className="centre">
       <p>{analysing ? "Finding the beats, key and chords…" : `${what} need the song's beats, key and chords first.`}</p>
-      {!analysing && (
+      {!analysing && !WEB && (
         <button className="primary" disabled={!canAnalyse} onClick={() => api.analyse([slug])}>
           Find them
         </button>
@@ -1141,7 +1149,7 @@ function Mixdesk({
                               {shortName(stem)}
                               {folded.length > 0 && <small> + {folded.map(shortName).join(", ").toLowerCase()}</small>}
                             </span>
-                            {type !== "part" && group && splitJob?.stems?.[0] === group ? (
+                            {WEB ? null : type !== "part" && group && splitJob?.stems?.[0] === group ? (
                               (type === "group" || stem === GROUPS[group].of[0]) && (
                                 <span className="muted small-text" title={splitJob.message}>
                                   {splitJob.state === "queued" ? "Waiting…" : `Splitting ${Math.round(splitJob.progress * 100)}%`}
@@ -1366,20 +1374,20 @@ function Mixdesk({
               )}
               {metreNote && <p>{metreNote.split(";")[0]}</p>}
               <details>
-                <summary>About this separation</summary>
-                <p>{runInfo(run)}</p>
+                <summary>{WEB ? "About the audio" : "About this separation"}</summary>
+                <p>{WEB ? "MP3, 128 kbps" : runInfo(run)}</p>
                 {memory > 0 && <p>Audio in memory: {Math.round(memory / 1e6)} MB</p>}
                 {latency > 0 && <p title="The display is delayed by this much so it matches what you hear">Output delay: {latency} ms</p>}
               </details>
               <details>
                 <summary>Keyboard</summary>
                 <dl>
-                  {KEYS.map(([k, what]) => (
+                  {KEYS.filter(([k]) => !WEB || !["X", "E"].includes(k)).map(([k, what]) => (
                     <FragmentRow key={k} k={k} what={what} />
                   ))}
                 </dl>
               </details>
-              {analysis && (
+              {analysis && !WEB && (
                 <button className="small" disabled={!canAnalyse || analysing} onClick={() => api.analyse([slug])} title="Run the beat, key and chord finding again">
                   {analysing ? "Finding beats, key, chords…" : "Find beats, key, chords again"}
                 </button>

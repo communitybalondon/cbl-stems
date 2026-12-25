@@ -4,6 +4,7 @@ import { onLifecycle, quitApp, type Lifecycle } from "./lifecycle";
 import Library from "./Library";
 import Models from "./Models";
 import SongView from "./SongView";
+import { WEB } from "./request";
 import { PAGE_ID, useJobs } from "./useJobs";
 import { useTheme } from "./theme";
 import Welcome from "./Welcome";
@@ -84,6 +85,11 @@ export default function App() {
           )}
         </div>
       )}
+      {WEB && !window.isSecureContext && (
+        <div className="banner error">
+          Speed and key changes only work on the secure address: <a href={location.href.replace(/^http:/, "https:")}>open it with https</a>.
+        </div>
+      )}
       {infoError && <div className="banner error">Couldn't read engine info: {infoError}</div>}
       {info?.restart_needed && info.packaged && (
         <div className="banner error">
@@ -103,7 +109,7 @@ export default function App() {
         <Welcome info={info} jobs={jobs} onInfoChanged={loadInfo} />
       ) : songSlug ? (
         <SongView key={songSlug} slug={songSlug} info={info} jobs={jobs} />
-      ) : route === "#/models" ? (
+      ) : route === "#/models" && !WEB ? (
         <Models info={info} jobs={jobs} onInfoChanged={loadInfo} />
       ) : (
         <Library info={info} jobs={jobs} />

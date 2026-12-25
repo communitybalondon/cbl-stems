@@ -26,6 +26,17 @@ The 0.6.0 Mac app opened with no warning (the zip came through his folder, not a
 - Owner: "fine for now, we can improve it later".
 - **Experiment (15 Dec 2026, not released; git branch `experiment/chords-notes`):** piano/bass notes as evidence, an added-9th allowance in major/minor shapes (worship keys play B add9 = B C# F#, which also spells F#sus4), stronger bass when its notes are known. On Falai v1 and v2 then mostly agreed; with no correct chords to compare against it couldn't be judged. Next time: get the right chords for ~1 minute of a song (the owner marks them; a bar table was given in the chat) and score v1, v2 and a trained model (BTC) against them. Falai 2:37-3:07 is a unison riff (bass, keys and guitar together): no chord there is right.
 
+### 0.13.0 (25 Dec 2026): M12, the web version
+Owner's brief: mostly laptops, church hosting, no login, only he uploads packages from the app, 128 kbps MP3, under "Advanced" in the Export dialog.
+- **Package** (`web_export.py`, job kind "web"): `<songs folder>/web/` is the whole website; `songs/<name>/` per song (plain-letter names, as accents break on FTP). MP3s through libsndfile (LAME, CBR 128; nothing extra to install). Scores for 3 rhythms x 13 keys, MIDI in 13 keys and chord charts for 13 keys x 8 capos are made at export and gzipped inside JSON (0.1-0.3 MB a stem), so the site needs no server code. Written to a hidden folder first, then swapped in.
+- **Song list:** `songs.php` reads the folder; without PHP the page falls back to `songs/songs.json`, written at every export.
+- **Player:** the same UI code built with `--mode web`; `web.ts` stands in for the engine. Levels, loop, speed and key are kept per browser; a new export of a song resets them. Left out: separate, split/join, chord finder and note engine menus, chord editing, high-quality key.
+- **MP3 timing:** browsers remove LAME's padding; `Player.withoutPadding` handles one that doesn't. Checked in Chrome: 0 samples off the original stems, same length.
+- **Checked:** PHP's own server and a plain static one, in a subfolder; no requests to other sites; all tabs, key and speed, search, MIDI, MusicXML, print. 6:09 with 5 stems: 29 MB, exported in 97 s here (2 CPU cores).
+- **Not checked:** Safari, Firefox, a slow laptop (memory: about 640 MB for 6 stems of 5 minutes, twice that once speed or key changes), the church's hosting.
+- **https is needed** for speed and key changes (AudioWorklet); the page says so on http.
+- Told the owner: with no login the audio is open to anyone with the address; suggested the hosting's folder password, and asking CCLI UK about separated stems. `noindex` is set in the page.
+
 ### 0.12.1 (25 Dec 2026): the owner's first requests on the new interface
 - Dark theme: a deep shade of the stem's colour behind the waves (`DARK_BLOCK`, Waveform.tsx). Grid lines half as strong in both themes. Gold line (4 px) under the chord row, over the time area.
 - Piano roll: **Zoom window** (draw a box; Esc cancels; Fit goes back). Rows can now be up to 48 px high. If the playhead is outside the box, following it pauses until the next click.

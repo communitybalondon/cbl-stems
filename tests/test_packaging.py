@@ -85,8 +85,9 @@ def test_launcher_picks_pytorch_and_knows_when_to_set_up(monkeypatch, tmp_path):
 
 def test_build_checks_the_lock(monkeypatch, tmp_path):
     build = load("cbl_build", "packaging/build.py")
-    (tmp_path / "src/cbl_stems/web").mkdir(parents=True)
-    (tmp_path / "src/cbl_stems/web/index.html").write_text("x")
+    for built in ("web", "web_player"):
+        (tmp_path / "src/cbl_stems" / built).mkdir(parents=True)
+        (tmp_path / "src/cbl_stems" / built / "index.html").write_text("x")
     (tmp_path / "pyproject.toml").write_text('[project]\nversion = "1.0"\ndependencies = [\n  "torch>=2.6",\n  "new_thing>=1",\n]\n')
     lock = ('[[package]]\nname = "cbl-stems"\nversion = "1.0"\n\n[package.metadata]\nrequires-dist = [\n'
             '    { name = "torch", specifier = ">=2.6" },\n]\n')

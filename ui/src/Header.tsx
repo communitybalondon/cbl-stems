@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { EngineInfo } from "./api";
 import { ThemeIcon } from "./Icons";
 import { quitApp } from "./lifecycle";
+import { WEB } from "./request";
 import { setTheme, useTheme } from "./theme";
 
 export function ThemeButton() {
@@ -50,7 +51,7 @@ export default function Header({
       <div className="bar-right">
         <ThemeButton />
         {actions}
-        {models && (
+        {models && !WEB && (
           <a className="button" href="#/models" title="Separation models, note engines and settings">
             Models
           </a>

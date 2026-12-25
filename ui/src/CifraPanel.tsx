@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Job } from "./api";
 import { semitoneLabel, transposeChord, transposeKey, usesFlats } from "./music";
 import { useSaved } from "./panels";
+import { printHtml, request, WEB } from "./request";
 
 // --- types (cifra.json) ----------------------------------------------------------------
 type ChordAt = { c: string; i: number }; // chord name, index in the word where it's played
@@ -94,7 +95,7 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
   const bodyRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(() => {
-    fetch(`/api/songs/${encodeURIComponent(slug)}/cifra`)
+    request(`/api/songs/${encodeURIComponent(slug)}/cifra`)
       .then((r) => r.json())
       .then((d: CifraInfo) => {
         setInfo(d);
@@ -122,7 +123,7 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
   async function findLyrics() {
     setError("");
     try {
-      await fetch("/api/jobs", {
+      await request("/api/jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ slugs: [slug], kind: "lyrics", language: language || null }),
@@ -133,7 +134,7 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
   }
 
   async function save(blocks: Block[]) {
-    const r = await fetch(`/api/songs/${encodeURIComponent(slug)}/cifra`, {
+    const r = await request(`/api/songs/${encodeURIComponent(slug)}/cifra`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ blocks }),
@@ -144,7 +145,7 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
 
   async function rebuild() {
     if (cifra?.edited && !confirm("Put the detected chords back? Your chord corrections will be lost.")) return;
-    const r = await fetch(`/api/songs/${encodeURIComponent(slug)}/cifra/rebuild`, { method: "POST" });
+    const r = await request(`/api/songs/${encodeURIComponent(slug)}/cifra/rebuild`, { method: "POST" });
     if (r.ok) load();
     else setError((await r.json()).detail);
   }
@@ -158,7 +159,7 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
       toChordPro(block.words, show),
     );
     if (typed === null) return;
-    const r = await fetch(`/api/songs/${encodeURIComponent(slug)}/cifra/line/${bi}`, {
+    const r = await request(`/api/songs/${encodeURIComponent(slug)}/cifra/line/${bi}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ chordpro: typed, transpose, capo }),
@@ -187,8 +188,8 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
     // their syllables, chords bold in colour) and plain text (WhatsApp, Notes...).
     const base = `/api/songs/${encodeURIComponent(slug)}`;
     const [text, html] = await Promise.all([
-      fetch(`${base}/cifra.txt?${query}`).then((r) => r.text()),
-      fetch(`${base}/cifra.html?${query}`).then((r) => r.text()),
+      request(`${base}/cifra.txt?${query}`).then((r) => r.text()),
+      request(`${base}/cifra.html?${query}`).then((r) => r.text()),
     ]);
     try {
       await navigator.clipboard.write([
@@ -202,6 +203,12 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
     }
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
+  }
+
+  async function printChart() {
+    const r = await request(`/api/songs/${encodeURIComponent(slug)}/cifra.html?${query}`);
+    if (r.ok) printHtml(await r.text(), cifra?.title ?? "Chords");
+    else setError((await r.json()).detail);
   }
 
   // The line being sung now (to highlight it and keep it in view).
@@ -242,6 +249,8 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
   return (
     <>
       <div className="tools">
+        {!WEB && (
+          <>
         <button className={editMode ? "on" : ""} disabled={!cifra} aria-pressed={editMode} onClick={() => setEditMode((m) => !m)} title="Then click a line or an interlude to change its chords and words">
           {editMode ? "Done editing" : "Edit chords"}
         </button>
@@ -249,7 +258,9 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
         <button onClick={rebuild} disabled={!cifra || !info.has_words || !!lyricsJob} title="Start over: the found chords on the current lyrics (your chord edits are dropped)">
           Reset chords
         </button>
-        <label style={{ marginLeft: 14 }}>
+          </>
+        )}
+        <label style={{ marginLeft: WEB ? 0 : 14 }}>
           Capo
           <select value={capo} disabled={!cifra} onChange={(e) => setCapo(Number(e.target.value))}>
             {[0, 1, 2, 3, 4, 5, 6, 7].map((n) => (
@@ -283,7 +294,11 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
         >
           {copied ? "Copied" : "Copy"}
         </button>
-        {cifra ? (
+        {WEB ? (
+          <button disabled={!cifra} onClick={() => void printChart()} title="To save a PDF, choose it in the print window">
+            Print or PDF
+          </button>
+        ) : cifra ? (
           <a className="button" href={`/api/songs/${encodeURIComponent(slug)}/cifra.pdf?${query}`} target="_blank" rel="noreferrer">
             PDF
           </a>
@@ -292,7 +307,7 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
         )}
       </div>
 
-      {cifra?.lyrics_source === "pasted" && cifra.match != null && cifra.match < 0.7 && (
+      {!WEB && cifra?.lyrics_source === "pasted" && cifra.match != null && cifra.match < 0.7 && (
         <div className="cifra-warn">
           Only {Math.round(cifra.match * 100)}% of your lyrics were found in the singing, so the chords can land in the wrong places. If it's a
           different version, open <b>Lyrics</b> and choose <b>Start from what was heard</b>.
@@ -305,7 +320,12 @@ export default function CifraPanel({ slug, jobs, position, offset, transpose, ca
           <p>Listening for the lyrics…</p>
         </div>
       )}
-      {!cifra && !lyricsJob && (
+      {!cifra && WEB && (
+        <div className="centre">
+          <p>This song came without a chord chart. The chords are above the tracks on the Stems tab.</p>
+        </div>
+      )}
+      {!cifra && !lyricsJob && !WEB && (
         <div className="centre">
           <p>
             Make a chord chart: the lyrics are heard from the vocals stem, and the detected chords are put above the words.

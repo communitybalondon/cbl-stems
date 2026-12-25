@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { formatTime, type PracticeSettings } from "./api";
 import { CogIcon } from "./Icons";
+import { WEB } from "./request";
 import { semitoneLabel, transposeKey } from "./music";
 
 export const MIN_SPEED = 0.25;
@@ -149,6 +150,7 @@ export default function Practice({
                 </span>
               </label>
             )}
+            {!WEB && (
             <label title="Works out each key with Rubber Band's best engine (kept for next time). You hear the live version until it's ready; exports use it too.">
               <input type="checkbox" checked={hq} onChange={() => onPitchOption({ hq_pitch: !hq })} />
               <span>
@@ -156,6 +158,7 @@ export default function Practice({
                 <small>Slower the first time per key</small>
               </span>
             </label>
+            )}
           </div>
         )}
       </section>
