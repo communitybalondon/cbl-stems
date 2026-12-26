@@ -327,7 +327,10 @@ class JobManager:
                     # ...and the song is analysed straight after (beats, BPM, key, chords).
                     # Queued before this job shows as done, so nobody sees an idle gap.
                     if self.analyse_after_separation:
-                        self.submit(job.slug, None, job.device, kind="analyse")
+                        self.submit(job.slug, None, job.device, kind="analyse", payload=job.payload)
+                # "Find the notes too" was ticked: every track, after the chords.
+                if job.kind == "analyse" and (job.payload or {}).get("find_notes"):
+                    self.submit(job.slug, None, job.device, kind="notes")
                 with self._lock:
                     job.state, job.message, job.run, job.progress = "done", "Done", run, 1.0
             except Exception as e:  # noqa: BLE001

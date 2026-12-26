@@ -35,8 +35,8 @@ ENGINES = {
     "jiang": "Jiang (large vocabulary)",
     "btc": "BTC",
 }
-# The owner found Original best on his songs (Jiang won on Life is a Highway), so it's the default.
-DEFAULT_ENGINE = "v1"
+# The default for newly analysed songs.
+DEFAULT_ENGINE = "v1notes"   # the owner's choice, 26 Dec 2026 (before: "v1"); songs keep the one they have
 TRAINED = ("jiang", "btc")
 
 _BTC_REPO = "https://raw.githubusercontent.com/jayg996/BTC-ISMIR19/2682317be668032e6e4b269ded36adaa2ad57df0/"

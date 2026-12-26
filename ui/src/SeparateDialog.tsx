@@ -17,6 +17,7 @@ export default function SeparateDialog({ songs, info, jobs, onClose }: Props) {
   const model = info?.models.find((m) => m.id === modelId);
   const [unticked, setUnticked] = useState<Set<string>>(new Set());
   const [jobIds, setJobIds] = useState<number[] | null>(null);
+  const [findNotes, setFindNotes] = useState(false);
   const [error, setError] = useState("");
 
   // The jobs started here, plus the analysis that follows each separation.
@@ -26,11 +27,11 @@ export default function SeparateDialog({ songs, info, jobs, onClose }: Props) {
     const first = Math.min(...jobIds);
     const followUps = jobs.filter(
       (j) =>
-        (j.kind === "analyse" && j.id > first && songs.some((s) => s.slug === j.slug)) ||
+        ((j.kind === "analyse" || (findNotes && j.kind === "notes")) && j.id > first && songs.some((s) => s.slug === j.slug)) ||
         (j.kind === "download" && j.model_id === modelId && j.id >= first - 1),
     );
     return [...mine, ...followUps];
-  }, [jobs, jobIds, songs]);
+  }, [jobs, jobIds, songs, findNotes]);
   const autoName = info?.devices.find((d) => d.id === info.auto_device)?.name ?? "";
 
   async function start() {
@@ -43,6 +44,7 @@ export default function SeparateDialog({ songs, info, jobs, onClose }: Props) {
         model.id,
         device,
         keep.length === model.stems.length ? null : keep,
+        findNotes,
       );
       if (res.added.length === 0) setError("Already queued or running.");
       setJobIds(res.added);
@@ -121,6 +123,18 @@ export default function SeparateDialog({ songs, info, jobs, onClose }: Props) {
                     </div>
                   </div>
                 )}
+                <div className="field">
+                  <span>Afterwards</span>
+                  <div className="radios">
+                    <span>The beats, key and chords are found by themselves.</span>
+                    <label className="inline">
+                      <input type="checkbox" checked={findNotes} onChange={(e) => setFindNotes(e.target.checked)} /> Find the notes too, for every track
+                    </label>
+                    <span className="muted small-text">
+                      Only needed for the piano roll, scores and MIDI, and it takes longer. You can do it later, for just the tracks you want.
+                    </span>
+                  </div>
+                </div>
                 <p className="hint">
                   The whole song is processed either way; unticked stems just aren't saved. On the Apple GPU a
                   5-minute song takes about 2–3 minutes; on the CPU about 10× longer.

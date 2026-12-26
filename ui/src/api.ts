@@ -217,6 +217,18 @@ export type Job = {
   finished_at: number | null;
 };
 
+/** A note engine, and which notes a song has. */
+export type NoteEngine = { id: string; name: string; stems: string[] | null; about: string; size_mb: number; ready: boolean };
+export type NotesMeta = {
+  available: string[];
+  pitched: string[];
+  engines: Record<string, string[]>; // stem -> engines that have notes for it
+  chosen: Record<string, string>; // stem -> engine shown
+  defaults?: Record<string, string>; // stem -> what "Find notes" uses
+  at_once?: string[]; // already found while finding the chords
+  catalogue: NoteEngine[];
+};
+
 /** What a web package of a song would hold (web_export.check). */
 export type WebCheck = { tracks: string[]; notes: string[]; no_notes: string[]; analysed: boolean; lyrics: boolean; folder: string; name: string }; // name: its folder on the website
 
@@ -292,8 +304,10 @@ export const api = {
   quit: (restart = false) => call<{ ok: boolean }>("POST", "/api/quit", { restart }),
   claimPage: (page: string) => call<{ ok: boolean }>("POST", "/api/pages/claim", { page }),
   saveSettings: (changes: Partial<Settings>) => call<Settings>("PUT", "/api/settings", changes),
-  separate: (slugs: string[], model_id: string, device: string | null, stems: string[] | null) =>
-    call<{ added: number[] }>("POST", "/api/jobs", { slugs, model_id, device, stems }),
+  separate: (slugs: string[], model_id: string, device: string | null, stems: string[] | null, find_notes = false) =>
+    call<{ added: number[] }>("POST", "/api/jobs", { slugs, model_id, device, stems, find_notes }),
+  notes: (slug: string) => call<NotesMeta>("GET", `/api/songs/${enc(slug)}/notes`),
+  findNotes: (slug: string, stems: string[]) => call<{ added: number[] }>("POST", "/api/jobs", { slugs: [slug], kind: "notes", stems }),
   analyse: (slugs: string[]) => call<{ added: number[] }>("POST", "/api/jobs", { slugs, kind: "analyse" }),
   splitModels: () => call<{ installed: string[]; size_mb: number }>("GET", "/api/split-models"),
   split: (slug: string, run: string, group: string, look_for: string[] | null) =>

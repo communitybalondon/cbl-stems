@@ -38,7 +38,7 @@ Use is **non-commercial church use only**. It is just for the owner at first, an
 - **UI:** Vite + React + TypeScript (same as CBL Loops). HTML Canvas for waveforms and the piano roll. Web Audio API for playback.
 - **Time-stretch for practice speed:** Signalsmith Stretch (MIT, npm `signalsmith-stretch`, runs in an AudioWorklet). One node with 2 channels per stem. The same library can do pitch-shift later for key change.
 
-## Code map (0.13.0)
+## Code map (0.13.1)
 ```
 src/cbl_stems/
   cli.py          command line: app, info, models, download, separate, analyse, notes, add-model, set-default,
@@ -59,7 +59,8 @@ src/cbl_stems/
   chord_models/   Jiang 2019 (jiang/, MIT, commit 481f4ce) and BTC (btc/, MIT, commit 2682317), inference code only
   note_engines.py note engines for the piano roll (M7); MuScriptor from a shared file or an HF token (0.9.5): Basic Pitch (notes.py), Transkun, ByteDance, Aria-AMT (piano), MuScriptor
                   small/medium/large; notes/<engine>/<stem>.json next to Basic Pitch's notes/<stem>.json, choice per
-                  stem in notes/choice.json
+                  stem in notes/choice.json; notes/for-chords/: found only as a clue for the chords, never shown.
+                  Notes are found only when the user asks (FindNotesDialog.tsx, or a tick box when separating)
   note_models/    Transkun 2.0.1 (transkun/, MIT), MuScriptor 0.4.0 (muscriptor/, code MIT, weights CC BY-NC),
                   ByteDance piano (bytedance/, MIT, weights CC BY), Aria-AMT (aria_amt/, Apache 2.0, weights CC BY-NC-SA),
                   inference code only (no torchaudio, no beat-this)
@@ -238,7 +239,7 @@ On first start: the songs folder, download a model (BS-RoFormer SW or HTDemucs 6
 - **M12, web version** (owner, 25 Dec 2026): *(Built 25 Dec 2026 as 0.13.0; see NOTES.md.)* Export > Advanced > Export for web. Ideas for later: setlists per Saturday, uploading straight from the app, saving songs for use offline.
 
 ### Future (not planned yet)
-- **Better chords:** *0.8.x: four finders chosen per song (Original = default, Original + notes, Jiang, BTC); analysis.json keeps them all under `chord_sets`. The owner found Original best on his Mac songs, Jiang best on Life is a Highway, and Jiang and BTC both better than Original on Come and Let Us Adore Him (25 Dec 2026; he keeps Original as the default). 0.8.3 added the piano-roll chord inspector.* Next: chord corrections in the app (they double as test answers).
+- **Better chords:** *0.8.x: four finders chosen per song (Original, Original + notes = default for new songs since 0.13.1, Jiang, BTC); analysis.json keeps them all under `chord_sets`. The owner found Original best on his Mac songs, Jiang best on Life is a Highway, and Jiang and BTC both better than Original on Come and Let Us Adore Him (25 Dec 2026); on 26 Dec 2026 he chose Original + notes as the default. 0.8.3 added the piano-roll chord inspector.* Next: chord corrections in the app (they double as test answers).
 - **Key change quality:** 0.8.2 added an optional Rubber Band R3 render per key (off by default) and drums that keep their pitch; owner to judge.
 - **Chained models:** split drums into kick/snare/toms/cymbals, and vocals into lead and backing.
 - **In-browser "team edition"** (the owner asked about this during M6; first step would be timing BS-RoFormer SW converted to ONNX in Chrome on his Mac): a page hosted on the church site that runs ONNX-converted models with WebGPU, so there is nothing to install. The trade-off is that each new model needs converting before it works.

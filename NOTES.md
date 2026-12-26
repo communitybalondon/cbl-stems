@@ -26,6 +26,14 @@ The 0.6.0 Mac app opened with no warning (the zip came through his folder, not a
 - Owner: "fine for now, we can improve it later".
 - **Experiment (15 Dec 2026, not released; git branch `experiment/chords-notes`):** piano/bass notes as evidence, an added-9th allowance in major/minor shapes (worship keys play B add9 = B C# F#, which also spells F#sus4), stronger bass when its notes are known. On Falai v1 and v2 then mostly agreed; with no correct chords to compare against it couldn't be judged. Next time: get the right chords for ~1 minute of a song (the owner marks them; a bar table was given in the chat) and score v1, v2 and a trained model (BTC) against them. Falai 2:37-3:07 is a unison riff (bass, keys and guitar together): no chord there is right.
 
+### 0.13.1 (26 Dec 2026): notes only when asked for
+The owner imported a song and was confused: only some tracks had notes. They were the piano and bass notes that "Original + notes" needs.
+- **Those notes are now kept apart** in `notes/for-chords/` (`notes.FOR_CHORDS`), never shown; if the same notes are asked for later they're copied over at once. Songs analysed before 0.13.1 keep the notes they show.
+- **Find notes** dialog (`FindNotesDialog.tsx`) from the Piano roll and Scores tabs: a tick box per pitched track (split parts too), the ones without notes ticked, each with its preferred engine. It replaces "Find the X notes", "Find all missing", "Find again" and "Find with MuScriptor".
+- **Separate dialog:** "Find the notes too, for every track" (off): `find_notes` on the job, carried by the analysis, then a "notes" job.
+- **Default chord finder: Original + notes** (`chord_engines.DEFAULT_ENGINE`), for newly analysed songs; a song keeps the finder it has, now also when it's analysed again (before, that went back to the default).
+- **Checked** in Chrome and with a full analysis of a song (beats stood in, the beat model can't be downloaded here): chords v1notes, no notes shown, Find notes for bass + piano fills just those. **Not checked:** with MuScriptor's real weights (Basic Pitch stood in here).
+
 ### 0.13.0 (25 Dec 2026): M12, the web version
 Owner's brief: mostly laptops, church hosting, no login, only he uploads packages from the app, 128 kbps MP3, under "Advanced" in the Export dialog.
 - **Package** (`web_export.py`, job kind "web"): `<songs folder>/web/` is the whole website; `songs/<name>/` per song (plain-letter names, as accents break on FTP). MP3s through libsndfile (LAME, CBR 128; nothing extra to install). Scores for 3 rhythms x 13 keys, MIDI in 13 keys and chord charts for 13 keys x 8 capos are made at export and gzipped inside JSON (0.1-0.3 MB a stem), so the site needs no server code. Written to a hidden folder first, then swapped in.

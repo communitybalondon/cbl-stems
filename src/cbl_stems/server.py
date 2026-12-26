@@ -100,6 +100,7 @@ class JobRequest(Strict):
     stems: list[str] | None = None
     engine: str | None = None    # notes only: which note engine (note_engines.py; default: each stem's own)
     run: str | None = None       # split only: which separation
+    find_notes: bool = False     # separate only: find every track's notes after the chords
     look_for: list[str] | None = None   # split only: which instruments (split.py; default all)
 
 
@@ -372,7 +373,7 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
                 if not (model.checkpoint.urls and model.config.urls):
                     raise HTTPException(400, f"{model.name} has no download link. Add its files on the Models screen.")
                 app.state.jobs.submit_model("download", model.id, model.name)
-        payload = None
+        payload = {"find_notes": True} if req.kind == "separate" and req.find_notes else None
         if req.kind == "notes" and req.engine:
             from . import note_engines
 
@@ -665,6 +666,8 @@ def create_app(jobs: JobManager | None = None) -> FastAPI:
             "available": nt.available(slug),
             "pitched": nt.pitched_stems(library.every_track(run)) if run else [],
             "engines": nt.found_engines(slug),          # {stem: engines with notes}
+            "at_once": [s for s in ("piano", "bass") if run and (c := nt.read_for_chords(slug, s))
+                        and c.get("run") == run["name"] and c.get("engine") == ne.default_for(s)],   # done for the chords
             # {stem: engine shown}: the song's choice, else the stem's default, else Basic Pitch
             "chosen": {s: e for s in nt.found_engines(slug) if (e := nt.shown_engine(slug, s))},
             "defaults": {s: ne.default_for(s) for s in (nt.pitched_stems(library.every_track(run)) if run else [])},

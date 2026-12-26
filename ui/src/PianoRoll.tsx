@@ -9,7 +9,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { stemColour, formatTime, type ChordSegment, type Job } from "./api";
+import { stemColour, formatTime, type ChordSegment, type Job, type NotesMeta } from "./api";
 import { fullName, kindOf, shortName } from "./tracks";
 import { chordFromNotes, usesFlats, type NamedChord } from "./music";
 import { FileLink, request, WEB } from "./request";
@@ -18,14 +18,6 @@ import TimeBar, { type Zoom } from "./TimeBar";
 import { drawGrid, useSize, type Grid as LineGrid, type GridLines, type View } from "./Waveform";
 
 type NoteFile = { stem: string; run: string; start: number; engine?: string; notes: [number, number, number, number][] };
-type EngineInfo = { id: string; name: string; stems: string[] | null; about: string; size_mb: number; ready: boolean };
-type NotesMeta = {
-  available: string[];
-  engines: Record<string, string[]>; // stem -> engines that have notes for it
-  chosen: Record<string, string>; // stem -> engine shown
-  defaults?: Record<string, string>; // stem -> what "Find notes" uses now
-  catalogue: EngineInfo[];
-};
 type Grid = { beats: number[]; downbeats: number[]; numbers: number[] };
 
 const KEYS_WIDTH = 72; // px: the keyboard, left of the roll
@@ -80,6 +72,7 @@ type Props = {
   onTimeWheel: (e: WheelEvent, x: number, width: number) => void;
   onHearNotes?: (notes: number[][] | null) => void; // play these notes along with the song (null = stop)
   focus?: { stem: string; n: number } | null; // a track's piano-roll button: show this stem
+  onFindNotes: () => void; // the dialog that asks which tracks
 };
 
 // The piano roll tab: the notes of one or two stems, on the same time axis as the tracks.
@@ -147,15 +140,6 @@ export default function PianoRoll(props: Props) {
   );
   const engineName = (id: string) => meta?.catalogue.find((e) => e.id === id)?.name ?? id;
   const primary = chosen[0] ?? null;
-  // Stems whose notes are from before their default engine (e.g. Basic Pitch, before MuScriptor was the default),
-  // when that engine can run here: one click finds them again with it.
-  const upgrade = meta
-    ? available.filter((s) => {
-        const d = meta.defaults?.[s];
-        return !!d && d !== "basic_pitch" && !meta.engines[s]?.includes(d) && !!meta.catalogue.find((c) => c.id === d)?.ready;
-      })
-    : [];
-  const upgradeTo = upgrade.length && meta ? meta.defaults![upgrade[0]] : null;
   const compare = primary && compareWith && compareWith !== engineOf(primary) && meta?.engines[primary]?.includes(compareWith)
     ? compareWith
     : null;
@@ -639,7 +623,6 @@ export default function PianoRoll(props: Props) {
     onSeek(t);
   }
 
-  const missing = pitched.filter((s) => !available.includes(s));
   const engineChoices = primary && meta ? meta.catalogue.filter((c) => c.stems === null || c.stems.includes(kindOf(primary))) : [];
   const engineShown = primary ? (pending ?? engineOf(primary) ?? meta?.defaults?.[primary] ?? "basic_pitch") : "";
   const others = primary ? (meta?.engines[primary] ?? []).filter((e) => e !== engineOf(primary)) : [];
@@ -661,7 +644,7 @@ export default function PianoRoll(props: Props) {
             style={{ "--c": stemColour(s) } as CSSProperties}
             aria-pressed={chosen.includes(s)}
             onClick={(e) => toggle(s, e)}
-            title={available.includes(s) ? "Show these notes (Shift + click: on top of the ones shown)" : "Notes not found yet"}
+            title={available.includes(s) ? "Show these notes (Shift + click: on top of the ones shown)" : "No notes yet"}
           >
             <span className="name">{shortName(s)}</span>
           </button>
@@ -670,7 +653,10 @@ export default function PianoRoll(props: Props) {
         <div className="set right">
         {!WEB && (
           <>
-        <label title="How these notes are found (kept for this song; MIDI, scores and the 'Original + notes' chords use it too)">
+        <button className={available.length ? "" : "primary"} disabled={!!job} onClick={props.onFindNotes} title="Choose the tracks to find notes for">
+          {job ? "Finding notes…" : "Find notes"}
+        </button>
+        <label title="How these notes are found (kept for this song; MIDI and scores use it too)">
           Notes from
           <select value={engineShown} disabled={!primary || !meta || !!job} onChange={(e) => primary && void pickEngine(primary, e.target.value)}>
             {engineChoices.map((c) => (
@@ -684,25 +670,6 @@ export default function PianoRoll(props: Props) {
         {primary && !pending && previous[primary] && previous[primary] !== engineOf(primary) && meta?.engines[primary]?.includes(previous[primary]) && (
           <button title={`Swap with ${engineName(previous[primary])}, at the same spot`} onClick={() => void pickEngine(primary, previous[primary])}>
             A/B
-          </button>
-        )}
-        {upgradeTo ? (
-          <button
-            className="primary"
-            disabled={!!job}
-            onClick={() => void findNotes(upgrade)}
-            title={`Found before ${engineName(upgradeTo)} was the default: ${upgrade.map(fullName).join(", ")}. The old notes are kept.`}
-          >
-            Find with {engineName(upgradeTo)}
-          </button>
-        ) : (
-          <button
-            className="ghost"
-            disabled={!!job || !primary || !available.includes(primary)}
-            onClick={() => primary && void findNotes([primary], engineOf(primary) ?? undefined)}
-            title="Find these notes again with the same engine"
-          >
-            Find again
           </button>
         )}
           </>
@@ -817,19 +784,12 @@ export default function PianoRoll(props: Props) {
                   ? `This song came without notes for the ${fullName(primary)}.`
                   : job
                   ? "Finding the notes…"
-                  : `The ${fullName(primary)} notes aren't found yet. It takes from a few seconds to a few minutes, depending on what finds them.`}
+                  : `There are no notes for the ${fullName(primary)} yet. You only need them for the piano roll, the scores and MIDI.`}
               </p>
               {!job && !WEB && (
-                <div className="row">
-                  <button className="primary" onClick={() => void findNotes([primary])}>
-                    Find the {fullName(primary)} notes
-                  </button>
-                  {missing.length > 1 && (
-                    <button onClick={() => void findNotes(missing)} title={missing.map(fullName).join(", ")}>
-                      Find all {missing.length} missing
-                    </button>
-                  )}
-                </div>
+                <button className="primary" onClick={props.onFindNotes}>
+                  Find notes
+                </button>
               )}
             </div>
           </div>

@@ -4,6 +4,12 @@ What each version brings, in a few lines: the app shows the section for the vers
 next to its Update button. packaging/build.py copies the section into dist/ and refuses to
 build without one. Newest first.
 
+## 0.13.1
+
+- Notes are now found only when you ask. Separating gives you the stems, beats, key and chords. Press Find notes on the Piano roll or Scores tab and tick the tracks you want.
+- When separating, tick "Find the notes too" if you want them for every track straight away.
+- New songs start with the Original + notes chords. Your other songs keep the chord finder they have.
+
 ## 0.13.0
 
 - Export for web: in Export, open Advanced to turn a song into a small folder (about 6 MB per stem for a six-minute song) for the web version. Put it on a website and the team can play, slow down, change key, and see the notes, scores and chords in a browser, with nothing to install.

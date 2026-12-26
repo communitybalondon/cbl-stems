@@ -139,6 +139,28 @@ def notes_file(slug: str, stem: str, engine: str = "basic_pitch"):
     return notes_dir(slug) / library._check_name(engine) / f"{stem}.json"
 
 
+# Notes found only as a clue for the chords ("Original + notes"): not shown anywhere, but used
+# straight away if the same notes are asked for later.
+FOR_CHORDS = "for-chords"
+
+
+def read_for_chords(slug: str, stem: str) -> dict | None:
+    try:
+        return json.loads((notes_dir(slug) / FOR_CHORDS / f"{library._check_name(stem)}.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _reuse(slug: str, stem: str, engine: str, run_name: str) -> bool:
+    """Asked for the first time, but already found for the chords: show those notes. True if done."""
+    path, clue = notes_file(slug, stem, engine), read_for_chords(slug, stem)
+    if path.exists() or not clue or clue.get("run") != run_name or clue.get("engine") != engine:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(clue, separators=(",", ":")), encoding="utf-8")
+    return True
+
+
 def choices(slug: str) -> dict[str, str]:
     p = notes_dir(slug) / "choice.json"
     try:
@@ -176,14 +198,14 @@ def found_engines(slug: str) -> dict[str, list[str]]:
 
 
 def transcribe(slug: str, stems: list[str] | None = None, run: str | None = None, *,
-               engine: str = "auto", device: str = "auto",
+               engine: str = "auto", device: str = "auto", for_chords: bool = False,
                progress: Callable[[float], None] | None = None,
                should_cancel: Callable[[], bool] | None = None,
                log: Callable[[str], None] = print) -> list[str]:
     """Find the notes of the given stems (default: every pitched stem the engine does) with
     one engine (note_engines.py), or with "auto" each stem's default engine
     (note_engines.STEM_DEFAULTS), falling back to Basic Pitch where that can't run.
-    Returns the stems done."""
+    for_chords: keep them in FOR_CHORDS instead of showing them. Returns the stems done."""
     from . import note_engines
 
     chosen = _run_for(slug, run)
@@ -210,6 +232,11 @@ def transcribe(slug: str, stems: list[str] | None = None, run: str | None = None
         use = note_engines.default_for(stem) if auto else engine
         if use in unusable:
             use = "basic_pitch"
+        if not for_chords and _reuse(slug, stem, use, chosen["name"]):
+            log(f"Finding the {library.spoken(stem)} notes")   # already done for the chords
+            if progress:
+                progress((k + 1) / len(todo))
+            continue
         if use != "basic_pitch":
             try:
                 notes, info = _with_engine(use, slug, chosen["name"], stem, device, log, step, should_cancel)
@@ -221,6 +248,10 @@ def transcribe(slug: str, stems: list[str] | None = None, run: str | None = None
                 unusable.add(use)
                 log(f"{note_engines.ENGINES[use]['name']} couldn't run here ({e}). Using Basic Pitch instead.")
                 use = "basic_pitch"
+                if not for_chords and _reuse(slug, stem, use, chosen["name"]):
+                    if progress:
+                        progress((k + 1) / len(todo))
+                    continue
         if use == "basic_pitch":
             log(f"Finding the {library.spoken(stem)} notes")
             audio = audio_io.load(library.stem_file(slug, chosen["name"], stem), 22050, 2).mean(axis=0)
@@ -237,7 +268,7 @@ def transcribe(slug: str, stems: list[str] | None = None, run: str | None = None
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "notes": notes,
         }
-        path = notes_file(slug, stem, engine_used)
+        path = notes_dir(slug) / FOR_CHORDS / f"{stem}.json" if for_chords else notes_file(slug, stem, engine_used)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
         if progress:

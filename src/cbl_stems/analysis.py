@@ -7,7 +7,7 @@
 - Chords: four finders, all on the beat grid: the first untrained one (chords.py), the
   same with the piano and bass notes as evidence, and two trained models (Jiang, BTC;
   chord_engines.py). All are kept under "chord_sets"; "chords" is the one picked for the
-  song ("chord_engine", Original unless the user picks another in the song view). The
+  song ("chord_engine", Original + notes unless the user picks another in the song view). The
   cifra and chord strip use "chords".
 - The key is found from the separated stems *without the drums* (a cleaner
   harmonic picture than the full mix), by comparing the song's pitch-class
@@ -314,7 +314,8 @@ def analyse(slug: str, device_pref: str = "auto", *,
     report(0.68)
     chord_sets.update(trained_chords(mix.mean(axis=0), chosen, key["name"], device, log, should_cancel,
                                      lambda f: report(0.68 + 0.3 * f)))
-    engine = chord_engines_default(chord_sets)
+    before = library.read_analysis(folder) or {}   # analysed again: the song keeps its chord finder
+    engine = chord_engines_default(chord_sets, before.get("chord_engine"))
     report(1.0)
 
     result = {
@@ -342,7 +343,7 @@ def analyse(slug: str, device_pref: str = "auto", *,
 def chord_engines_default(chord_sets: dict, wanted: str | None = None) -> str:
     from .chord_engines import DEFAULT_ENGINE
 
-    for engine in (wanted, DEFAULT_ENGINE, "v1notes", "jiang", "btc"):
+    for engine in (wanted, DEFAULT_ENGINE, "v1", "jiang", "btc"):
         if engine and engine in chord_sets:
             return engine
     return next(iter(chord_sets))
@@ -418,7 +419,7 @@ def find_chords(slug: str, device_pref: str = "auto", *,
     sets.update(note_chords(slug, grid, key_name, log))
     report(0.35)
     sets.update(trained_chords(mono, grid, key_name, device, log, should_cancel, lambda f: report(0.35 + 0.6 * f)))
-    wanted = current.get("chord_engine")
+    wanted = current.get("chord_engine") or ("v1" if current.get("chords") else None)   # the song keeps its finder
     current["chord_sets"] = sets
     report(1.0)
     return use_chords(slug, chord_engines_default(sets, wanted), current)

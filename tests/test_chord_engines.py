@@ -125,6 +125,13 @@ def test_find_chords_for_a_song_analysed_before(song, fake_finders):
     assert analysis.read(song)["chord_engine"] == "jiang"
 
 
+def test_new_songs_start_with_original_plus_notes():
+    sets = {"v1": {}, "v1notes": {}, "jiang": {}, "btc": {}}
+    assert analysis.chord_engines_default(sets) == "v1notes"
+    assert analysis.chord_engines_default(sets, "btc") == "btc"                  # the song's own choice
+    assert analysis.chord_engines_default({"v1": {}, "jiang": {}}) == "v1"       # no piano or bass notes
+
+
 def test_a_finder_that_fails_is_left_out(song, monkeypatch):
     _analysed(song)
     monkeypatch.setattr(analysis, "note_chords", _fake_note_chords)

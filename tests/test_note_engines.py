@@ -353,3 +353,52 @@ def test_piano_weights_are_checked(tmp_path, monkeypatch):
                         ("bytedance/x.pth", "http://x", "md5:" + hashlib.md5(good).hexdigest()))
     assert note_engines.piano_weights("bytedance", log=lambda m: None).read_bytes() == good
     assert note_engines.ready("bytedance") and not note_engines.ready("aria-amt")
+
+
+# --- the notes found only for the chords (0.13.1) ---------------------------------------
+def test_the_chords_notes_stay_hidden_until_asked_for(song, fake_engines, monkeypatch):
+    from cbl_stems import chords
+
+    monkeypatch.setattr(note_engines, "STEM_DEFAULTS", {"bass": "muscriptor-small"})
+    logged = []
+    assert list(chords.song_notes(song, logged.append)) == ["bass"]
+    assert logged == ["Listening to the bass for the chords"]
+    assert notes.available(song) == [] and notes.read(song, "bass") is None      # nothing in the piano roll
+
+    def not_again(*a, **k):
+        raise AssertionError("found twice")
+
+    monkeypatch.setattr(note_engines, "find", not_again)
+    assert list(chords.song_notes(song, logged.append)) == ["bass"]              # kept for the next time
+    with TestClient(__import__("cbl_stems.server", fromlist=["create_app"]).create_app(JobManager(run_fn=lambda *a: ""))) as c:
+        listed = c.get(f"/api/songs/{song}/notes").json()
+        assert listed["available"] == [] and listed["at_once"] == ["bass"]
+    assert notes.transcribe(song, ["bass"]) == ["bass"]                           # asked for: there at once
+    assert notes.read(song, "bass")["engine"] == "muscriptor-small"
+
+
+def test_notes_after_separating_only_when_ticked(song):
+    import time
+
+    from cbl_stems.server import create_app
+
+    done = []
+
+    def work(job, *a):
+        done.append(job.kind)
+        return "test-model"
+
+    def wait(kinds):
+        end = time.time() + 5
+        while time.time() < end and (len(done) < len(kinds) or any(
+                j["state"] in ("queued", "running") for j in c.get("/api/jobs").json())):
+            time.sleep(0.02)
+        assert done == kinds
+        done.clear()
+
+    with TestClient(create_app(JobManager(run_fn=work))) as c:
+        jobs = c.app.state.jobs
+        jobs.submit(song, "test-model", kind="separate")
+        wait(["separate", "analyse"])
+        jobs.submit(song, "test-model", kind="separate", payload={"find_notes": True})
+        wait(["separate", "analyse", "notes"])

@@ -213,7 +213,7 @@ function WebPackage({ slug, run, mixer, transpose, capo, metre, jobs }: Pick<Pro
         <ul className="small-text">
           <li>Stems: {spoken(has.tracks)}</li>
           <li>Notes and scores: {has.notes.length ? spoken(has.notes) : "none"}</li>
-          {has.no_notes.length > 0 && <li className="warning">No notes found yet for: {spoken(has.no_notes)}. Find them on the Piano roll tab first if you want them on the website.</li>}
+          {has.no_notes.length > 0 && <li className="warning">No notes found yet for: {spoken(has.no_notes)}. Use Find notes on the Piano roll tab first if you want them on the website.</li>}
           {!has.analysed && <li className="warning">No beats, key or chords found yet.</li>}
           {!has.lyrics && <li className="warning">No lyrics yet, so the Chords tab will be empty. Find them on the Chords tab first if you want them.</li>}
         </ul>

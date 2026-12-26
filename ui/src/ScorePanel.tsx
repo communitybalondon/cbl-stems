@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { stemColour, type Job } from "./api";
 import { FileLink, request } from "./request";
 import { useTheme } from "./theme";
-import { kindOf, shortName } from "./tracks";
+import { fullName, kindOf, shortName } from "./tracks";
 
 // The Scores tab (M8): a stem's notes as sheet music, drawn by alphaTab from the MusicXML the
 // engine writes (score.py). The cursor follows what you hear; clicking a note jumps there.
@@ -47,6 +47,7 @@ type Props = {
   metre: string | null; // the time signature chosen in the info strip (null = detected)
   onSeek: (t: number) => void; // run time
   focus?: { stem: string; n: number } | null; // a track's score button: show this one
+  onFindNotes: () => void; // the dialog that asks which tracks
 };
 
 /** Linear interpolation over a sorted array (like numpy.interp). */
@@ -65,7 +66,7 @@ function interp(x: number, xs: number[], ys: number[]): number {
   return ys[lo] + ((x - xs[lo]) * (ys[hi] - ys[lo])) / (xs[hi] - xs[lo] || 1);
 }
 
-export default function ScorePanel({ open, slug, jobs, stems, position, offset, transpose, metre, onSeek, focus }: Props) {
+export default function ScorePanel({ open, slug, jobs, stems, position, offset, transpose, metre, onSeek, focus, onFindNotes }: Props) {
   useTheme(); // the stems' colours
   const saved = useMemo(() => {
     try {
@@ -119,6 +120,7 @@ export default function ScorePanel({ open, slug, jobs, stems, position, offset, 
   // notes found since: fetch the score again
   const notesDone = jobs.filter((j) => j.slug === slug && (j.kind === "notes" || j.kind === "analyse") && j.state === "done").length;
 
+  const findingNotes = jobs.some((j) => j.slug === slug && j.kind === "notes" && (j.state === "queued" || j.state === "running"));
   const fetched = useRef("");
   useEffect(() => {
     // Coming back to the tab with nothing changed: the score is still there.
@@ -361,7 +363,16 @@ export default function ScorePanel({ open, slug, jobs, stems, position, offset, 
       >
         {error && (
           <div className="centre">
-            <p className="error-text">{error}</p>
+            {/^Find the .* notes first/.test(error) ? (
+              <>
+                <p>A score is written from the notes, and there are none for the {fullName(stem)} yet.</p>
+                <button className="primary" disabled={!!findingNotes} onClick={onFindNotes}>
+                  {findingNotes ? "Finding notes…" : "Find notes"}
+                </button>
+              </>
+            ) : (
+              <p className="error-text">{error}</p>
+            )}
           </div>
         )}
         <div className="score-paper" style={error ? { visibility: "hidden", position: "absolute" } : undefined}>

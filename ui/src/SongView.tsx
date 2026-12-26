@@ -43,6 +43,7 @@ import PianoRoll from "./PianoRoll";
 import { Player, computePeaks, computeSumPeaks, dbToGain, type Loop } from "./player";
 import { ChordStrip, Ruler } from "./Ruler";
 import SeparateDialog, { JobProgress } from "./SeparateDialog";
+import FindNotesDialog from "./FindNotesDialog";
 import SplitDialog from "./SplitDialog";
 import { GROUPS, audibleTracks, fullName, groupOf, playingTracks, shortName, shownGroups, shownRows, undoDb, type Group } from "./tracks";
 import { activeJob, INACTIVE_EVENT } from "./useJobs";
@@ -452,6 +453,7 @@ function Mixdesk({
   const rows = useMemo(() => shownRows(run, mixer), [run, mixer.split]); // eslint-disable-line react-hooks/exhaustive-deps
   const allLoaded = tracks.every((t) => loadedStems.includes(t));
   const [splitOpen, setSplitOpen] = useState<Group | null>(null);
+  const [notesOpen, setNotesOpen] = useState(false);
   const [sumPeaks, setSumPeaks] = useState<Record<string, Float32Array>>({}); // a split group's own waveform
   const splitJob = jobs.find((j) => j.slug === slug && j.kind === "split" && (j.state === "queued" || j.state === "running"));
 
@@ -1302,6 +1304,7 @@ function Mixdesk({
               onTimeWheel={onTimeWheel}
               onHearNotes={hearNotes}
               focus={focus}
+              onFindNotes={() => setNotesOpen(true)}
             />
           </TabView>
 
@@ -1318,6 +1321,7 @@ function Mixdesk({
                 metre={practice.metre}
                 onSeek={seek}
                 focus={focus}
+                onFindNotes={() => setNotesOpen(true)}
               />
             ) : (
               needsAnalysis("Scores")
@@ -1467,6 +1471,13 @@ function Mixdesk({
         togglePanel={() => setPanelOpen(!panelOpen)}
       />
 
+      {notesOpen && (
+        <FindNotesDialog
+          slug={slug}
+          tracks={rows.filter((r) => r.type !== "group" && r.track !== "drums").map((r) => r.track)}
+          onClose={() => setNotesOpen(false)}
+        />
+      )}
       {splitOpen && <SplitDialog slug={slug} run={run} group={splitOpen} onClose={() => setSplitOpen(null)} />}
     </>
   );
@@ -1551,7 +1562,7 @@ function ChordsFrom({
           className="small"
           disabled={!canRun}
           onClick={() => api.findChords(slug).catch((err) => setError(String(err.message ?? err)))}
-          title={`Find the chords with ${missing.map(([, l]) => l).join(", ")}. Original + notes finds the piano and bass notes first if needed; the trained models download the first time (about 40 MB). Beats, key and stems stay as they are.`}
+          title={`Find the chords with ${missing.map(([, l]) => l).join(", ")}. Original + notes listens to the piano and bass first; the trained models download the first time (about 40 MB). Beats, key and stems stay as they are.`}
         >
           + finders
         </button>

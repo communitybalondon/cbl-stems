@@ -283,7 +283,8 @@ def harmony_audio(slug: str) -> tuple[np.ndarray, np.ndarray | None, str] | None
 
 def song_notes(slug: str, log: Callable[[str], None] = print) -> dict[str, list]:
     """The piano and bass notes of the song's chosen separation, finding them first if needed.
-    {stem: notes in song time}; a stem the separation doesn't have is left out."""
+    {stem: notes in song time}; a stem the separation doesn't have is left out.
+    Notes found here are kept apart (notes.FOR_CHORDS): the piano roll only shows what was asked for."""
     from . import notes as note_finder
 
     folder = library.song_dir(slug)
@@ -292,17 +293,25 @@ def song_notes(slug: str, log: Callable[[str], None] = print) -> dict[str, list]
     if not run:
         return {}
     wanted = [s for s in NOTE_STEMS if s in run["stems"]]
-    missing = [s for s in wanted if (note_finder.read(slug, s) or {}).get("run") != run["name"]]
+
+    def known(stem: str) -> dict | None:
+        """The notes the song shows, else the ones found for the chords before."""
+        for data in (note_finder.read(slug, stem), note_finder.read_for_chords(slug, stem)):
+            if data and data.get("run") == run["name"]:
+                return data
+        return None
+
+    missing = [s for s in wanted if not known(s)]
     if missing:
-        log(f"Finding the {' and '.join(missing)} notes (for the chords)")
+        log(f"Listening to the {' and '.join(missing)} for the chords")
         try:
-            note_finder.transcribe(slug, missing, run["name"], log=lambda *_: None)
+            note_finder.transcribe(slug, missing, run["name"], for_chords=True, log=lambda *_: None)
         except Exception as e:  # the chords still work without them
             log(f"  couldn't find the notes: {e}")
     out = {}
     for s in wanted:
-        data = note_finder.read(slug, s)
-        if data and data.get("run") == run["name"]:
+        data = known(s)
+        if data:
             start = float(data.get("start") or 0.0)
             out[s] = [[a + start, b + start, p, v] for a, b, p, v in data["notes"]]
     return out
